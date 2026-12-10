@@ -50,7 +50,7 @@ When WhatsApp is the frontmost app and you have used the keyboard or mouse in th
 
 ### Chats far down the chat list
 
-Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen. Drafting scrolls the list to find the row, then scrolls it back. It gives up after 100 scrolls, and stops if you start using WhatsApp while it scrolls. For a chat further down than that, open or pin it, then ask again.
+Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen. Drafting scrolls the list to find the row, then scrolls it back. This scrolling is not yet verified on real WhatsApp: whether the list moves, and whether it can raise WhatsApp's window, have not been measured. It gives up after 100 scrolls, and stops if you start using WhatsApp while it scrolls. For a chat further down than that, open or pin it, then ask again.
 
 ### Drafting into an archived chat leaves the Archived list showing
 

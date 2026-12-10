@@ -42,6 +42,9 @@ const (
 	nameHidden   = "Hidden Group"
 )
 
+// opPress is the fake's log name for PressChatRow.
+const opPress = "PressChatRow"
+
 // otherApp is the bundle id of an app that is not WhatsApp.
 const otherApp = "com.example.Editor"
 
@@ -89,6 +92,10 @@ type fakeApp struct {
 	scrollStuck      bool             // scrolling has no effect
 	onScroll         func(a *fakeApp) // runs after each scroll
 	maxOff           int              // the furthest either list was scrolled
+	// churnAfterPress makes a new chat arrive at the top of the main list on
+	// every read once a row has been pressed, so the list never settles.
+	churnAfterPress bool
+	arrived         int
 }
 
 func (a *fakeApp) record(ui int, op, arg string) error {
@@ -253,13 +260,17 @@ func (u *fakeUI) VisibleChatRows() ([]string, error) {
 	if err := u.app.record(u.id, "VisibleChatRows", ""); err != nil {
 		return nil, err
 	}
+	if u.app.churnAfterPress && slices.ContainsFunc(u.app.log, func(c call) bool { return c.op == opPress }) {
+		u.app.arrived++
+		u.app.mainRows = append([]string{fmt.Sprintf("New %d", u.app.arrived)}, u.app.mainRows...)
+	}
 	return append([]string(nil), u.rows()...), nil
 }
 
 func (u *fakeUI) PressChatRow(name string) error {
 	u.app.mu.Lock()
 	defer u.app.mu.Unlock()
-	if err := u.app.record(u.id, "PressChatRow", name); err != nil {
+	if err := u.app.record(u.id, opPress, name); err != nil {
 		return err
 	}
 	n := 0
@@ -406,7 +417,7 @@ func (h *harness) draft(id int64, text string) (Outcome, error) {
 
 // navigated reports whether anything that can change the open chat was called.
 func (h *harness) navigated() bool {
-	return h.app.called("OpenLink") || h.app.called("PressChatRow") || h.app.called("PressArchived")
+	return h.app.called("OpenLink") || h.app.called(opPress) || h.app.called("PressArchived")
 }
 
 func TestHappyPathVerified(t *testing.T) {
@@ -418,7 +429,7 @@ func TestHappyPathVerified(t *testing.T) {
 	assert.Equal(t, "hello Alice", h.app.composers[nameAlice])
 	assert.Empty(t, h.app.composers[nameSomebody], "other chats untouched")
 	assert.True(t, h.app.called("OpenLink"))
-	assert.False(t, h.app.called("PressChatRow"))
+	assert.False(t, h.app.called(opPress))
 	assert.True(t, h.app.called("Close"), "the UI handle is closed")
 }
 
@@ -572,7 +583,7 @@ func TestArchivedGroupPressesArchivedThenRow(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, out.Verified)
 	ops := h.app.ops()
-	ia, ir := indexOf(ops, "PressArchived"), indexOf(ops, "PressChatRow")
+	ia, ir := indexOf(ops, "PressArchived"), indexOf(ops, opPress)
 	require.GreaterOrEqual(t, ia, 0)
 	require.Greater(t, ir, ia, "Archived is pressed before the row: %v", ops)
 	assert.False(t, h.app.called("OpenLink"))
@@ -588,7 +599,7 @@ func TestNotVisibleGroupError(t *testing.T) {
 
 func TestAmbiguousRowRefuses(t *testing.T) {
 	h := newHarness(t)
-	h.app.errs["PressChatRow"] = ax.ErrAmbiguous
+	h.app.errs[opPress] = ax.ErrAmbiguous
 	_, err := h.draft(idTeam, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "more than one")
@@ -974,7 +985,7 @@ func (a *fakeApp) pressed() []string {
 	defer a.mu.Unlock()
 	var out []string
 	for _, c := range a.log {
-		if c.op == "PressChatRow" {
+		if c.op == opPress {
 			out = append(out, c.arg)
 		}
 	}
@@ -1142,7 +1153,7 @@ func TestScrollBackStopsWhenTheUserComesToWhatsApp(t *testing.T) {
 	h.app.shown = 8
 	h.idle = 5
 	h.app.onScroll = func(a *fakeApp) {
-		if slices.ContainsFunc(a.log, func(c call) bool { return c.op == "PressChatRow" }) { // a.mu is held
+		if slices.ContainsFunc(a.log, func(c call) bool { return c.op == opPress }) { // a.mu is held
 			h.front = ax.BundleID // arrives during the first scroll back
 		}
 	}
@@ -1150,4 +1161,28 @@ func TestScrollBackStopsWhenTheUserComesToWhatsApp(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, out.Verified)
 	assert.Equal(t, h.app.maxOff-1, h.app.mainOff, "one scroll back, then none once the user is in WhatsApp")
+}
+
+// TestScrollBackIsBoundedOnAListThatNeverSettles: if the list keeps changing while it is scrolled
+// back (new chats arriving at the top), so the row that was first never comes back to the top,
+// scrolling back stops after twice as many scrolls as the search took.
+func TestScrollBackIsBoundedOnAListThatNeverSettles(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden, "Filler after")
+	h.app.shown = 8
+	h.app.churnAfterPress = true
+	out, err := h.draft(idHidden, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	down, back := 0, 0
+	for _, c := range h.app.log {
+		switch c.op {
+		case opPress:
+			down, back = back, 0 // scrolls so far were the search
+		case "ScrollRowIntoView":
+			back++
+		}
+	}
+	require.Positive(t, down)
+	assert.Equal(t, 2*down, back, "scroll back stops at twice the search's scrolls")
 }
