@@ -1,0 +1,40 @@
+name: pre-commit
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pre-commit:
+    name: pre-commit
+    # Linux: the hooks that need macOS (go-build, go-unit-tests and golangci-lint, because
+    # pkg/draft/ax builds only on darwin) are skipped here and run in the macOS test and
+    # golangci-lint jobs. This job catches the hooks that rewrite files, so `make initialise`
+    # keeps leaving a fresh clone clean.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: install goimports
+        run: |
+          go install golang.org/x/tools/cmd/goimports@v0.54.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: install pre-commit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pre-commit"
+          "$RUNNER_TEMP/pre-commit/bin/pip" install --require-hashes --no-deps -r .github/requirements/pre-commit.txt
+          echo "$RUNNER_TEMP/pre-commit/bin" >> "$GITHUB_PATH"
+      - name: run pre-commit
+        env:
+          SKIP: go-build,go-unit-tests,golangci-lint
+        run: pre-commit run --all-files --show-diff-on-failure
