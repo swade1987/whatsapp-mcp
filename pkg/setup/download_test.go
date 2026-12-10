@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,4 +83,24 @@ func TestEnsureModelDiscardsDownloadWithWrongChecksum(t *testing.T) {
 	model := filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
 	require.NoFileExists(t, model)
 	require.NoFileExists(t, model+".part")
+}
+
+func TestGetModelVerifiesChecksum(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not the model"))
+	}))
+	defer srv.Close()
+
+	require.ErrorContains(t, GetModel(context.Background(), srv.URL, &bytes.Buffer{}), "SHA-256 mismatch")
+}
+
+func TestDownloadErrorNamesURLOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	_, _, err := EnsureModel(context.Background(), t.TempDir(), srv.URL, HTTPGet)
+	require.Error(t, err)
+	require.Equal(t, 1, strings.Count(err.Error(), srv.URL), err.Error())
 }

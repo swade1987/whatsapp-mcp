@@ -54,6 +54,7 @@ func TestEnsureModelSkipsWhenPresent(t *testing.T) {
 	existing := filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
 	require.NoError(t, os.MkdirAll(filepath.Dir(existing), 0o700))
 	require.NoError(t, os.WriteFile(existing, []byte("old"), 0o600))
+	require.NoError(t, os.Truncate(existing, ModelSize)) // sparse, so it costs no disk space
 
 	calls := 0
 	path, downloaded, err := EnsureModel(context.Background(), state, "https://example.invalid/m.bin", fakeGet(&calls, "new", nil))
@@ -61,9 +62,70 @@ func TestEnsureModelSkipsWhenPresent(t *testing.T) {
 	require.False(t, downloaded)
 	require.Zero(t, calls)
 	require.Equal(t, existing, path)
-	got, err := os.ReadFile(existing)
+	f, err := os.Open(existing)
 	require.NoError(t, err)
-	require.Equal(t, "old", string(got))
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 3)
+	_, err = io.ReadFull(f, head)
+	require.NoError(t, err)
+	require.Equal(t, "old", string(head))
+}
+
+func TestEnsureModelReplacesWrongSizedModel(t *testing.T) {
+	for name, body := range map[string]string{"empty": "", "truncated": "half a mod"} {
+		t.Run(name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "state")
+			existing := filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
+			require.NoError(t, os.MkdirAll(filepath.Dir(existing), 0o700))
+			require.NoError(t, os.WriteFile(existing, []byte(body), 0o600))
+
+			calls := 0
+			path, downloaded, err := EnsureModel(context.Background(), state, "https://example.invalid/m.bin", fakeGet(&calls, "model", nil))
+			require.NoError(t, err)
+			require.True(t, downloaded)
+			require.Equal(t, 1, calls)
+			require.Equal(t, existing, path)
+			got, err := os.ReadFile(existing)
+			require.NoError(t, err)
+			require.Equal(t, "model", string(got))
+		})
+	}
+}
+
+// TestEnsureModelDownloadsViaPartFile checks, while the download is in progress, that bytes go to
+// the .part file and the model path does not exist yet; and that only the model remains afterwards.
+func TestEnsureModelDownloadsViaPartFile(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	model := filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
+	get := func(_ context.Context, _ string, w io.Writer) error {
+		if _, err := io.WriteString(w, "model"); err != nil {
+			return err
+		}
+		require.NoFileExists(t, model, "the model must not appear until the download completes")
+		require.FileExists(t, model+".part")
+		return nil
+	}
+
+	path, downloaded, err := EnsureModel(context.Background(), state, "https://example.invalid/m.bin", get)
+	require.NoError(t, err)
+	require.True(t, downloaded)
+	require.Equal(t, model, path)
+	require.NoFileExists(t, model+".part")
+	requireMode(t, model, 0o600)
+}
+
+func TestEnsureModelCleansUpWhenRenameFails(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	model := filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
+	// A non-empty directory at the model path makes the final rename fail.
+	require.NoError(t, os.MkdirAll(filepath.Join(model, "occupied"), 0o700))
+
+	calls := 0
+	path, downloaded, err := EnsureModel(context.Background(), state, "https://example.invalid/m.bin", fakeGet(&calls, "model", nil))
+	require.ErrorContains(t, err, "move model into place")
+	require.False(t, downloaded)
+	require.Empty(t, path)
+	require.NoFileExists(t, model+".part")
 }
 
 func TestEnsureModelLeavesNoPartialOnFailure(t *testing.T) {

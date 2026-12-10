@@ -12,7 +12,8 @@ import (
 )
 
 // EnsureModel makes sure the Whisper model is present at transcribe.ModelPath(stateDir), fetching it
-// from url with get only if it is absent. The state and models directories are made private (0700)
+// from url with get only if it is absent. A file there of any size other than ModelSize counts as
+// absent and is replaced. Callers pass ModelURL and GetModel; the parameters exist for tests. The state and models directories are made private (0700)
 // even if they already exist, because the state directory holds transcripts of the user's messages.
 // The download goes to a ".part" file that is renamed into place only once get succeeds, so a failed
 // or interrupted download never leaves a truncated model behind. downloaded reports whether get ran.
@@ -29,8 +30,11 @@ func EnsureModel(
 			return "", false, fmt.Errorf("make %s private: %w", dir, err)
 		}
 	}
-	if _, err := os.Stat(model); err == nil {
-		return model, false, nil
+	if info, err := os.Stat(model); err == nil {
+		if info.Mode().IsRegular() && info.Size() == ModelSize {
+			return model, false, nil
+		}
+		// Anything else at the model path (a truncated file, say) is replaced by a fresh download.
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", false, fmt.Errorf("check for model: %w", err)
 	}
@@ -54,7 +58,7 @@ func download(ctx context.Context, url, dst string, get Getter) (err error) {
 		}
 	}()
 	if err := get(ctx, url, f); err != nil {
-		return fmt.Errorf("download model from %s: %w", url, err)
+		return fmt.Errorf("download model: %w", err)
 	}
 	if err := f.Sync(); err != nil {
 		return fmt.Errorf("flush %s: %w", part, err)

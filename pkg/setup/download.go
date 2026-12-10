@@ -18,6 +18,8 @@ const (
 	// ModelSHA256 is the SHA-256 of the file at ModelURL, as published in its Git LFS pointer
 	// at that commit (https://huggingface.co/ggerganov/whisper.cpp/raw/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
 	ModelSHA256 = "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
+	// ModelSize is the size in bytes of the file at ModelURL, from the same LFS pointer.
+	ModelSize int64 = 1624555275
 )
 
 // Getter streams the body found at url into w. EnsureModel takes one so tests can stand in for the network.
@@ -35,7 +37,9 @@ var downloadClient = &http.Client{Transport: &http.Transport{
 }}
 
 // HTTPGet is the Getter that downloads over HTTP(S), following redirects. The request is bound to ctx,
-// and any non-2xx status is an error, so an error page is never written to w.
+// and any non-2xx status is an error, so an error page is never written to w. There is no idle-read
+// timeout: a server that stops sending mid-body stalls the download until ctx is cancelled (Ctrl-C).
+// Errors name url.
 func HTTPGet(ctx context.Context, url string, w io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
@@ -50,9 +54,15 @@ func HTTPGet(ctx context.Context, url string, w io.Writer) error {
 		return fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		return fmt.Errorf("read body: %w", err)
+		return fmt.Errorf("read %s: %w", url, err)
 	}
 	return nil
+}
+
+// GetModel downloads url over HTTP(S) and fails unless the bytes match ModelSHA256. It is the Getter
+// to pass to EnsureModel, so the download is always verified.
+func GetModel(ctx context.Context, url string, w io.Writer) error {
+	return VerifySHA256(HTTPGet, ModelSHA256)(ctx, url, w)
 }
 
 // VerifySHA256 wraps get so the bytes it writes are hashed on the way through, and returns an error if
