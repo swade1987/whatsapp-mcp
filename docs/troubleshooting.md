@@ -1,0 +1,223 @@
+Troubleshooting
+===============
+
+This page lists the errors whatsapp-mcp can show you, what each one means, and how to fix it. Every message below is quoted from the code. Parts in angle brackets, such as `<path>` or `<name>`, stand for values that change from case to case.
+
+If your problem is not here, check [limitations.md](limitations.md), which lists what whatsapp-mcp cannot do by design, and the [FAQ](faq.md). If neither covers it, [collect the details below](#collecting-information-for-a-bug-report) and open a bug report.
+
+Where errors appear
+-------------------
+
+- **Tool errors** (a refused draft, a chat that cannot be found) come back to your AI assistant as the result of the tool call. Most clients show them in the conversation.
+- **Startup errors** stop `whatsapp-mcp serve` before your client can use it. The client then reports that the server failed to start or disconnected, and the reason is in the client's MCP server log as a JSON line with `"msg":"application error"`. Where that log lives depends on the client; see [configuration.md](configuration.md).
+- **Backup errors** go to `~/Library/Application Support/whatsapp-mcp/backup.log` and to the `backup_runs` table in the backup. See [backup.md](backup.md#checking-it-is-working).
+
+Permissions
+-----------
+
+macOS grants Full Disk Access and Accessibility to an app, and whatsapp-mcp runs with whatever its parent app holds. For the MCP server, that is the app that runs your MCP client: your terminal app for a command-line client such as Claude Code, or the client app itself for Claude Desktop or Cursor. For the hourly backup, it is the backup launcher. [configuration.md](configuration.md) has the details for each client.
+
+### The server does not start: "operation not permitted"
+
+```text
+whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite: operation not permitted
+```
+
+**What it means:** the app that runs your MCP client does not have Full Disk Access, so macOS refuses to let the server open WhatsApp's database. The server stops, and none of the tools work.
+
+**Fix:** open System Settings > Privacy & Security > Full Disk Access, add the app that runs your MCP client (or switch it on if it is already listed), then quit and reopen that app so the grant takes effect.
+
+### The server does not start: "no such file or directory"
+
+```text
+whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite: no such file or directory
+```
+
+**What it means:** WhatsApp's database is not where the WhatsApp app for Mac keeps it. Usually the app is not installed, or it has never been opened and signed in on this Mac user account.
+
+**Fix:** install the WhatsApp app for Mac, open it, sign in and let it load your chats, then restart your MCP client. WhatsApp Web and other WhatsApp clients do not work; see [limitations.md](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web). If you pass `--container-dir` to `serve`, check that the path is right.
+
+### Drafting fails: Accessibility
+
+```text
+this server may not use Accessibility: grant Accessibility to the app that runs your MCP client (System Settings > Privacy & Security > Accessibility), restart it, then try again
+```
+
+**What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box.
+
+**Fix:** do what the message says. Add the app that runs your MCP client in System Settings > Privacy & Security > Accessibility, switch it on, then quit and reopen the app so it picks up the new grant.
+
+### The backup fails: Full Disk Access
+
+```text
+cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup (the hourly job) in System Settings > Privacy & Security > Full Disk Access, or run the backup from an app that has it
+```
+
+**What it means:** the hourly backup job's launcher has no Full Disk Access grant. A launchd job does not inherit your terminal's or MCP client's grant. A grant also stops working when the launcher file is rebuilt, moved or replaced.
+
+**Fix:** grant Full Disk Access to the launcher at the path in the message, as described in [backup.md](backup.md#granting-full-disk-access-to-the-launcher), then run `make backup-now` to check.
+
+Voice notes
+-----------
+
+`read_chat` returns a `transcript_status` for each voice note it could not transcribe. Two of the values are not errors:
+
+- `pending`: `read_chat` transcribes at most five new voice notes per call. Read the chat again to continue.
+- `not_downloaded`: WhatsApp has not downloaded the audio to your Mac. Play the voice note in WhatsApp, then read the chat again.
+
+The rest start with `unavailable:` and give a reason.
+
+### "unavailable: ffmpeg not found" or "unavailable: whisper-cli not found"
+
+**What it means:** the server could not find `ffmpeg` or `whisper-cli` on the `PATH` it was started with. The tools may not be installed, or your MCP client may start the server with a shorter `PATH` than your terminal has. Apps opened from the Dock or Finder often do not include Homebrew's `/opt/homebrew/bin`.
+
+**Fix:** install the tools with `brew install ffmpeg whisper-cpp`. If they are installed and the error persists, set `PATH` for the server in your client's configuration so it includes the directory `which ffmpeg` prints; see [configuration.md](configuration.md). Then restart the client.
+
+### "unavailable: whisper model not found at \<path\>"
+
+**What it means:** the Whisper model file is missing from `~/Library/Application Support/whatsapp-mcp/models/ggml-large-v3-turbo.bin`.
+
+<!-- TODO(setup): when `whatsapp-mcp setup` lands (issues #9 to #12), replace `make model` with the setup command that downloads the model. Do not document its flags before it exists. -->
+
+**Fix:** download it with `make model` from a clone of this repository. The model is about 1.6 GB. The download goes to a `.part` file and is renamed only when it completes, so an interrupted download leaves no broken model behind; run it again to retry.
+
+### "unavailable: ffmpeg: ...", "unavailable: whisper-cli: ..." or "unavailable: whisper-cli produced no text"
+
+**What it means:** the tools were found and ran, but one of them failed on this voice note. The text after `ffmpeg:` or `whisper-cli:` is the end of that tool's own error output. "produced no text" means Whisper finished but heard no speech.
+
+**Fix:** a failure on one voice note does not affect the others. If every voice note fails the same way, run the tool from a terminal to see its full error (`ffmpeg -version`, `whisper-cli --help`), and reinstall it with Homebrew if it does not start.
+
+Reading
+-------
+
+These errors go to your AI assistant, which normally corrects the call itself.
+
+| Message | What it means |
+|---|---|
+| `no chat with id <id>` | No chat has that id. The assistant should look it up with `list_chats` or `find_contact`. |
+| `no chat matches "<name>"` | No chat name or phone number contains that text. |
+| `<n> chats match "<name>"; call again with chat_id set to one of:` | The name is ambiguous. The message lists each matching chat's id; the assistant picks one. |
+| `give chat_id or name` | `read_chat` was called with neither. |
+| `text must not be empty` | `search_messages` was called with no search text. |
+| `query must not be empty` | `find_contact` was called with no query. |
+| `before must be an RFC 3339 time such as 2026-12-08T09:30:00Z: ...` | The `before` or `after` time could not be read. |
+
+Any other error that names a database table or column usually means a WhatsApp update changed its database layout. Reading cannot work around that, and it needs a fix in whatsapp-mcp; see [limitations.md](limitations.md#a-whatsapp-update-can-break-reading) and open a bug report.
+
+Drafting
+--------
+
+`draft_message` refuses whenever it cannot be sure the draft will land in the right, empty message box without getting in your way. Each refusal says what to do next. The messages are written for your AI assistant, so they call you "the user". The reasons behind each rule are in [safety.md](safety.md#when-drafting-refuses).
+
+### Before WhatsApp is touched
+
+| Message | What to do |
+|---|---|
+| `nothing to draft: the text is empty` | The assistant sent no text. Ask again. |
+| `no chat has id <id>; find the chat id with list_chats or find_contact` | The assistant used a wrong id. It should look the chat up again. |
+| `chat <id> is not a chat the user can type into (it is a <type> session, which WhatsApp's chat list does not show); ...` | Status updates and broadcast lists cannot be drafted into. The assistant should find the person's own chat. |
+| `chat <id> has no name, so its title cannot be confirmed in WhatsApp; the user must draft this one themselves` | Draft it yourself. See [limitations.md](limitations.md#chats-with-no-name-are-refused). |
+| `chats <id>, <id> are all named "<name>", so WhatsApp's title cannot tell them apart; refusing rather than guessing. ...` | Rename one of the chats in WhatsApp, or draft it yourself. |
+
+### WhatsApp's state
+
+| Message | What to do |
+|---|---|
+| `WhatsApp is not running: ask the user to open WhatsApp, then try again` | Open the WhatsApp app for Mac. |
+| `WhatsApp has no window open: ask the user to open a WhatsApp window (Window menu, or its Dock icon), then try again` | Open a WhatsApp window. It can stay behind other windows. |
+| `WhatsApp isn't showing its chat list (it may be locked or on another screen); open or unlock it and ask again` | Unlock WhatsApp if you use Lock App, and go back to the main chat list. |
+| `WhatsApp is the frontmost app and the Mac was used <n> s ago, so the user may be using it; try again in a few minutes` | You were using WhatsApp in the last 3 minutes. Switch to another app, or wait, then ask again. See [limitations.md](limitations.md#not-while-you-are-using-whatsapp). |
+| `the frontmost app cannot be determined (it may be WhatsApp) and the Mac was used <n> s ago, ...` | Same as above: macOS did not say which app is in front, so drafting assumes it may be WhatsApp. Try again in a few minutes. |
+| `... and the Mac's idle time cannot be read (<reason>), so the user may be using WhatsApp; try again later` | whatsapp-mcp could not read how long the Mac has been idle from `/usr/sbin/ioreg`. Switch away from WhatsApp so the idle check is not needed, then try again. |
+| `another draft has been in progress for over 30s; try again shortly` | Another draft, possibly from another MCP client session, held the draft lock for 30 seconds. Try again. |
+
+### The chat you are drafting into
+
+| Message | What to do |
+|---|---|
+| `chat "<name>" has an unsent draft; opening it by link would erase it. ...` | The chat already has a saved draft, which may be yours. Send or clear it in WhatsApp, or open the chat yourself, then ask again. |
+| `chat "<name>" has an unsent draft; WhatsApp restores it into the message box when the chat opens, and a draft placed then could overwrite it. ...` | Same as above, for a chat opened from the chat list. |
+| `chat "<name>" has an unsent draft (saved draft exists but its text is unreadable); ...` | WhatsApp has a saved draft for the chat that whatsapp-mcp cannot read, so it treats it as yours. Open the chat in WhatsApp and send or clear it. |
+| `the message box of the chat open in WhatsApp has text, which may be the user's, and opening chat "<name>" by link could erase it. ...` | The chat currently open in WhatsApp has text in its box. Send or clear it first. |
+| `chat "<name>" is not visible in WhatsApp's chat list; open or pin it and ask again` | Groups, and chats WhatsApp has no phone number for, can only be opened from rows on screen. Scroll to the chat, open it or pin it, then ask again. See [limitations.md](limitations.md#groups-scrolled-out-of-the-chat-list). |
+| `more than one visible chat in WhatsApp's list is named "<name>"; refusing rather than guessing. Ask the user to draft it themselves` | Two rows on screen have the same name. Draft it yourself, or rename one. |
+| `chat "<name>" is archived and WhatsApp's Archived entry is not visible; ask the user to open Archived or unarchive the chat, then try again` | Scroll to the Archived entry at the top of the chat list, or unarchive the chat. See [limitations.md](limitations.md#archived-chats-need-whatsapp-in-english) if WhatsApp is not in English. |
+| `the message box in chat "<name>" already has text, which may be the user's; it was left as is. Ask the user to send or clear it, then try again` | The box had text when the chat opened, often a saved draft WhatsApp restored. Send or clear it, then ask again. |
+
+### While the draft is placed
+
+| Message | What to do |
+|---|---|
+| `WhatsApp did not open chat "<name>" within 5s (<what it saw>); the message box was not touched. ...` | WhatsApp did not show the chat in time. Ask again; if it keeps happening, open the chat yourself first. |
+| `WhatsApp switched from chat "<name>" to "<other>" while drafting; try again` | Someone or something changed the open chat mid-draft. Nothing was written if this came before the draft was placed. Ask again. |
+| `WhatsApp switched from chat ... The draft may be in the wrong chat: ask the user to check both before sending anything` | The chat changed just after the text was set. Check both chats in WhatsApp and clear the draft from the wrong one before sending anything. |
+| `the draft did not verify: the message box in chat "<name>" holds "<text>" instead of the draft. Ask the user to check it before sending anything` | The text read back from the box did not match. Look at the box before sending. |
+| `WhatsApp's window changed while drafting; try again (could not <step>)` | WhatsApp redrew its window during a step. Ask again. |
+| `WhatsApp's window closed while drafting: ask the user to open a WhatsApp window, then try again (<step>)` | Open a WhatsApp window and ask again. |
+| `could not <step>: an element WhatsApp normally shows is missing (<element>). ...` | First make sure WhatsApp shows its chat list and a chat. If it does and the error persists, a WhatsApp update has probably renamed part of its window; see [limitations.md](limitations.md#a-whatsapp-update-can-break-drafting) and open a bug report with the full message. |
+
+Backup job
+----------
+
+Start with `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup` and the end of `backup.log`, as described in [backup.md](backup.md#checking-it-is-working).
+
+### `Could not find service "com.swade1987.whatsapp-mcp.backup"`
+
+**What it means:** `launchctl print` cannot find the job, so it is not loaded. It was never installed, or it was unloaded with `launchctl bootout`.
+
+**Fix:** run `make backup-agent` from a clone of this repository. See [backup.md](backup.md#setting-up-the-hourly-job).
+
+### `cannot read WhatsApp's data: macOS Full Disk Access is missing. ...`
+
+See [The backup fails: Full Disk Access](#the-backup-fails-full-disk-access) above.
+
+### `whatsapp-mcp-backup: target <path> not found (rebuild with make backup-agent)`
+
+**What it means:** the launcher could not find `whatsapp-mcp` at the path it was built with, usually because `whatsapp-mcp` was moved, deleted or installed somewhere else.
+
+**Fix:** put `whatsapp-mcp` back at that path (`make install` puts it in your Go bin directory). If it now lives somewhere else for good, rebuild the launcher: `make backup-agent` keeps an existing launcher, so move the old one aside first and grant Full Disk Access to the new one, as described in [backup.md](backup.md#the-launcher-and-full-disk-access).
+
+### `whatsapp-mcp-backup: target not set (rebuild with make backup-agent)`
+
+**What it means:** the launcher was built without the path of `whatsapp-mcp`, for example with a plain `go build` instead of `make backup-agent`.
+
+**Fix:** move the launcher aside, run `make backup-agent`, and grant Full Disk Access to the new launcher.
+
+### `open WhatsApp's data: whatsapp database: open <path>: no such file or directory`
+
+**What it means:** WhatsApp's database is not where the backup looked. See [The server does not start: "no such file or directory"](#the-server-does-not-start-no-such-file-or-directory).
+
+### A `failed` run after you had the backup open
+
+**What it means:** a run waits up to 30 seconds for any program reading `backup.sqlite` to let go of it, then fails and writes nothing. The next hourly run tries again.
+
+**Fix:** close `sqlite3` sessions and other programs that have the backup open when you are done with them. See [backup.md](backup.md#reading-it).
+
+### `"msg":"backup: transcription unavailable"`
+
+**What it means:** this is a warning. The messages were backed up, but voice notes could not be transcribed. The `reason` field says why, with the same wording as the [voice note errors](#voice-notes) above.
+
+**Fix:** as for the matching voice note error. If you removed the model on purpose to stop the hourly job transcribing, you can ignore it; see [backup.md](backup.md#voice-note-transcription).
+
+Collecting information for a bug report
+---------------------------------------
+
+The [bug report form](https://github.com/swade1987/whatsapp-mcp/issues/new?template=bug_report.yml) asks for the following. Gathering it first makes the issue quicker to fix.
+
+1. **whatsapp-mcp version:** the output of `whatsapp-mcp --version`.
+2. **macOS version:** Apple menu > About This Mac, or `sw_vers -productVersion`.
+3. **WhatsApp desktop version:** WhatsApp menu > About WhatsApp.
+4. **MCP client:** which one runs the server, and its version.
+5. **What happened:** the exact error or refusal message, copied in full. The messages on this page are matched by their wording, so a paraphrase makes the cause harder to find.
+6. **Steps to reproduce:** what you or the assistant did, ideally starting from a fresh client session.
+7. **What you expected.**
+8. **Logs:** for the server, the lines from your MCP client's server log around the failure. For the backup, the last few lines of `~/Library/Application Support/whatsapp-mcp/backup.log`, the output of `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, and the latest rows of `backup_runs`:
+
+   ```console
+   sqlite3 -readonly "file:$HOME/Library/Application Support/whatsapp-mcp/backup.sqlite?mode=ro" \
+     "SELECT run_id, started_at, status, version, error FROM backup_runs ORDER BY run_id DESC LIMIT 5;"
+   ```
+
+Issues are public. Before you paste anything, remove message text, contact and chat names, and phone numbers. Errors and logs can contain all of them: a drafting error quotes the chat's name, and a failed read-back quotes the text in the message box. Replace each with a made-up value.
+
+To report a security problem, such as a way around the drafting safeguards, do not open an issue. Follow [SECURITY.md](../SECURITY.md) instead.
