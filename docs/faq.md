@@ -48,7 +48,7 @@ Installing and using
 
 Notarization needs a paid Apple Developer Program membership and extra signing steps in the release pipeline, which are not in place yet (see the [roadmap](roadmap.md#apple-notarization)).
 
-For most people it makes no difference. The Homebrew formula builds whatsapp-mcp from source on your Mac, and macOS does not quarantine a binary built locally, so Gatekeeper does not block it and you see no warning. If you download a release archive directly instead, macOS may quarantine it; prefer the Homebrew install, or build from source as described in [installation.md](installation.md). Either way you can check a release's signature and provenance with [verifying-releases.md](verifying-releases.md).
+For most people it makes no difference. The Homebrew formula builds whatsapp-mcp from source on your Mac, and macOS does not quarantine a binary built locally, so Gatekeeper does not block it and you see no warning. A release archive is different: if you download it with a web browser, Gatekeeper blocks the binary inside, because it is not notarized. To run whatsapp-mcp, use the Homebrew install, or build from source as described in [installation.md](installation.md). Either way you can check a release's signature and provenance with [verifying-releases.md](verifying-releases.md).
 
 ### Does it work with my MCP client?
 
