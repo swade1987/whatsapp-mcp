@@ -24,7 +24,6 @@ Open enhancement requests
 
 Smaller improvements are tracked as GitHub issues with the [`enhancement` label](https://github.com/swade1987/whatsapp-mcp/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement). At the time of writing they include:
 
-- [#38](https://github.com/swade1987/whatsapp-mcp/issues/38): draft into group chats that are scrolled out of WhatsApp's chat list.
 - [#39](https://github.com/swade1987/whatsapp-mcp/issues/39): return WhatsApp to the main chat list after drafting into an archived chat.
 - [#40](https://github.com/swade1987/whatsapp-mcp/issues/40): take a consistent snapshot of the backup for off-site backup tools.
 

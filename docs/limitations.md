@@ -48,9 +48,11 @@ Drafting refuses when WhatsApp has no window, because opening a chat would bring
 
 When WhatsApp is the frontmost app and you have used the keyboard or mouse in the last 3 minutes, drafting refuses so it does not switch chats under you; it works while you use other apps.
 
-### Groups scrolled out of the chat list
+### Chats far down the chat list
 
-Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen; open or pin the chat, then ask again. Tracked in [#38](https://github.com/swade1987/whatsapp-mcp/issues/38).
+Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen. Drafting scrolls the list to find the row, then scrolls it back. This scrolling is not yet verified on real WhatsApp: whether the list moves, and whether it can raise WhatsApp's window, have not been measured. It gives up after 100 scrolls, and stops if you start using WhatsApp while it scrolls. For a chat further down than that, open or pin it, then ask again.
+
+On the WhatsApp version measured so far, the Archived list is a different container from the chat list, so this scrolling cannot yet reach an archived chat whose row is below the fold. Tracked in [#39](https://github.com/swade1987/whatsapp-mcp/issues/39).
 
 ### Drafting into an archived chat leaves the Archived list showing
 

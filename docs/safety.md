@@ -16,22 +16,46 @@ It never sends
 
 No code path in whatsapp-mcp presses send. That holds because of what the code is able to do to WhatsApp at all, not because of a check that could be skipped.
 
-whatsapp-mcp changes WhatsApp's state in exactly three ways, all in `pkg/draft`:
+whatsapp-mcp changes WhatsApp's state in exactly four ways, all in `pkg/draft`:
 
 1. **It sets the message box's text.** It sets the Accessibility value (`AXValue`) of the message box element (`ChatBar_ComposerTextView`). Setting a text field's value types nothing and presses no key, so there is no Return key press that could send it.
-2. **It presses a chat in the chat list.** It performs the Accessibility press action (`AXPress`) on the chat-list row whose name matches the chat, or on the "Archived" entry to reach an archived chat. These are the only elements it presses (`pkg/draft/ax/ax_darwin.c`).
-3. **It opens a one-to-one chat by link.** It runs `/usr/bin/open -g whatsapp://send?phone=<digits>`. Despite the word `send` in the link, this only opens that chat. No text is passed in the link. `-g` opens it without making WhatsApp the active app, so your keyboard input keeps going to the app you are using, although WhatsApp's window may move up in the window stacking order (see the comment in `pkg/draft/ax/front.go`).
+2. **It presses a chat in the chat list.** It performs the Accessibility press action (`AXPress`) on the chat-list row whose name matches the chat, or on the "Archived" entry to reach an archived chat. These are the only elements it presses. The press is performed in exactly two C functions, `wa_press_row` and `wa_press_archived`, and the test below fails if it is performed anywhere else.
+3. **It scrolls the chat list.** When the chat's row is not on screen, it performs the Accessibility scroll-into-view action (`AXScrollToVisible`) on the last chat-list row on screen, which asks WhatsApp to show that row in full, then reads the rows again. It repeats this until the chat's row shows, at most 100 times. Afterwards it scrolls the list back the same way, until the row that was first on screen before is first again. Scrolling opens nothing and presses nothing, and it stops as soon as WhatsApp is the frontmost app and you have used the Mac in the last 3 minutes. The scroll is performed in one C function only, `wa_scroll_row`. **Not yet verified on real WhatsApp:** whether the list moves in response, and whether scrolling can raise WhatsApp's window, have not been measured. If the list does not move, drafting refuses as it would without scrolling.
+4. **It opens a one-to-one chat by link.** It runs `/usr/bin/open -g whatsapp://send?phone=<digits>`. Despite the word `send` in the link, this only opens that chat. No text is passed in the link. `-g` opens it without making WhatsApp the active app, so your keyboard input keeps going to the app you are using, although WhatsApp's window may move up in the window stacking order (see the comment in `pkg/draft/ax/front.go`).
 
 It never sends keyboard or mouse events, never uses AppleScript, never makes WhatsApp the active app, and never touches the Send button or the Chat menu's Send item.
 
-A test enforces this. `pkg/draft/forbidden_test.go` scans every non-test source file in the repository and fails if it finds:
+Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.go` scan every file in the repository with one of these extensions: `.go`, `.c`, `.h`, `.m`, `.mm`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`, `.s`, `.S` and `.sx`. They skip `_test.go` files and directories whose names start with `.`; Go can still build code there (for example through a `replace` directive in `go.mod`), so the `go list` check below fails if it does. Files with other extensions are not read, which is why `pkg/draft/ax` may hold only `.go`, `.c` and `.h` files (see below). For every rule except the forbidden words in the first three items, which are refused even in comments, comments are blanked out first, so commented-out code neither satisfies a rule nor breaks one. The scan fails if it finds:
 
 - any synthetic input or scripting call: `CGEventPost`, `CGEventPostToPid`, `CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent`, `keystroke`, `key code`, `osascript`;
 - anything that brings an app forward: `activateWithOptions`, `.activate(`, `NSApplicationActivate`, `AXRaise`, `kAXRaiseAction`;
 - anything that names or confirms a send: `"Send"`, `AXConfirm`;
-- `AXUIElementPerformAction` with any action other than `kAXPressAction`, or `AXUIElementSetAttributeValue` with any attribute other than `kAXValueAttribute`, or either of them outside `pkg/draft/ax`.
+- `AXUIElementPerformAction` or `AXUIElementSetAttributeValue` outside `pkg/draft/ax`, or used other than as a direct call with a constant;
+- one of those calls with a constant the table below does not allow, or outside the C function the table gives for that constant, or more than once there;
+- any of the four C functions in the table named in C anywhere but its one definition in `pkg/draft/ax/ax_darwin.c` and its one prototype in `pkg/draft/ax/ax_darwin.h`, so no C code can call them;
+- any of them called from Go other than once, by its own method (the table's last column) declared on `*App` in `pkg/draft/ax/ax.go`. A function, another receiver or another file does not count. The Go side is read with Go's own parser, not a text search;
+- any use in `pkg/draft/ax` of the four methods in the table's last column, whether a call or a method value, so one of them cannot reach another;
+- any file in `pkg/draft/ax` other than a `.go`, `.c` or `.h` file (names starting with `.`, which Go's build ignores, are skipped), so no C++, Objective-C, assembly or prebuilt object file can be compiled in beside the scanned C;
+- in a C, C++, Objective-C or header file, any `#import` or `#include_next`, or any `#include` of something other than a system header (`<...>`) or `"ax_darwin.h"`, so no unscanned file is pulled in;
+- a method named `PressChatRow`, `PressArchived`, `ScrollRowIntoView` or `SetComposerValue` declared anywhere but `pkg/draft/ax/ax.go`, so no wrapper can stand in for one and redirect it. Test fakes may declare them, because `_test.go` files are compiled only into tests;
+- a cgo preamble (the comment above `import "C"`, which cgo compiles as C) holding anything but `#include` lines naming a system header or `ax_darwin.h` and exactly these two `#cgo` lines: `#cgo CFLAGS: -Wall` and `#cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation`. Comments are blanked before the C rules run, so this keeps C out of the one comment that is code;
+- a file in the repository that Go compiles, or leaves out only because of a build constraint, that the scan did not read, whichever module its package belongs to. The test asks Go itself, with `go list -deps -json ./...`, and checks every Go, cgo, C, C++, Objective-C, header, Fortran, assembly, SWIG and `.syso` file it reports;
+- a package outside the standard library and this module (a dependency) with cgo, C, C++, Objective-C or `.syso` files, or with assembly unless it is one of the reviewed packages listed in `asmDependencies` in `pkg/draft/forbidden_test.go` (today `golang.org/x/sys/unix`, `golang.org/x/sys/cpu`, and `ascii`, `base64` and `keyset` from `github.com/segmentio/asm`);
+- a package in the repository whose cgo flags, as `go list` reports them, are not exactly `-Wall` for CFLAGS and `-framework ApplicationServices -framework CoreFoundation` for LDFLAGS (or none, for a package without cgo), or that sets CPPFLAGS, CXXFLAGS, FFLAGS or pkg-config. So no `-L`/`-l` can link a prebuilt library and no `-include` can force in a header the scan never read;
+- token pasting (`##`), a `#define` that names `AXUIElement`, a `#define` or `#undef` of an SDK `kAX` constant, or `WA_SCROLL_TO_VISIBLE_ACTION` defined as anything but `CFSTR("AXScrollToVisible")`. The SDK has no constant for that action, so `ax_darwin.c` defines one.
 
-The same test plants each forbidden use in a sample and checks that it is caught, so the scan cannot pass by finding nothing.
+| Call | Constant | Only in the C function | Called only by the Go method |
+|---|---|---|---|
+| `AXUIElementPerformAction` | `kAXPressAction` | `wa_press_row` | `PressChatRow` |
+| `AXUIElementPerformAction` | `kAXPressAction` | `wa_press_archived` | `PressArchived` |
+| `AXUIElementPerformAction` | `WA_SCROLL_TO_VISIBLE_ACTION` (`AXScrollToVisible`) | `wa_scroll_row` | `ScrollRowIntoView` |
+| `AXUIElementSetAttributeValue` | `kAXValueAttribute` | `wa_set_value` | `SetComposerValue` |
+
+The scan also fails if any call, definition, prototype or Go call the table requires is missing, so moving or commenting one out is noticed rather than read as a clean result. The tests plant each forbidden use in a sample and check that it is caught, so the scan cannot pass by finding nothing.
+
+These checks describe what Go builds from this repository for macOS on Apple silicon and Intel (`GOARCH` `arm64` and `amd64`, with cgo on): a plain `go build`, and the release build in `.goreleaser.yml`, with no `-overlay` and with no `CGO_*` values but the ones that file sets. The test runs `go list` once for each of those two targets. A build with other `CGO_*` values, other build tags or another operating system is not covered.
+
+A source scan guards against mistakes, such as a call swapped for another during a refactor. It is not a defence against a determined author, who could hide a call in ways no text scan sees. That is what code review is for.
 
 When drafting refuses
 ---------------------
@@ -54,7 +78,8 @@ A draft that lands in the wrong chat, overwrites something you typed, or switche
 | The chat has a saved, unsent draft, or one that cannot be read | It may be your own text. Opening the chat by link erases a saved draft, and opening it from the list restores the draft into the box, where it could be overwritten. | Asks you to send or clear it, or to open the chat yourself. |
 | The chat currently open in WhatsApp has text in its message box, and the target chat is opened by link | That text may be yours and not yet saved, and the link could erase it. | Asks you to send or clear it first. |
 | Two visible rows in the chat list have the chat's name | Pressing either could open the wrong chat. | Asks you to draft it yourself. |
-| The chat's row is not visible in the chat list | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. See [limitations.md](limitations.md). | Asks you to open or pin the chat. |
+| The chat's row is not in the chat list, even after scrolling it | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. Drafting scrolls the list to look for the row, and gives up at the end of the list or after 100 scrolls. See [limitations.md](limitations.md#chats-far-down-the-chat-list). | Asks you to open or pin the chat. |
+| You start using WhatsApp while the chat list is being scrolled | Scrolling the list under you would get in your way. While it is still looking for the row, nothing has been pressed, so drafting stops and leaves the list where it is. Once the row has been pressed, only the scroll back stops, and the draft goes ahead. | While looking: asks the assistant to try again in a few minutes. |
 | The chat is archived and the Archived entry is not visible | Its row cannot be reached. | Asks you to open Archived or unarchive the chat. |
 | WhatsApp does not open the chat within 5 seconds | The title never matched, so the open chat may be the wrong one. The message box is not touched. | Asks the assistant to try again, then you to open the chat yourself. |
 | The message box already has text, at any point in a 500 ms window after the chat opens | It may be yours. WhatsApp can restore a saved draft a moment after the chat opens, so a single empty read is not enough. | "it was left as is", and asks you to send or clear it. |
