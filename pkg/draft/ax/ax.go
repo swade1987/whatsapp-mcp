@@ -336,3 +336,21 @@ func (a *App) PressArchivedBack() error {
 	}
 	return nil
 }
+
+// barItem is what is read from one child of a navigation bar to find the
+// archived chats' Back button.
+type barItem struct{ heading, labeled, back, pressable bool }
+
+// pickArchivedBack applies the rule PressArchivedBack uses to choose a Back
+// button (see wa_pick_archived_back), returning its index or -1. It exists so
+// tests can check the rule without WhatsApp.
+func pickArchivedBack(items []barItem) int {
+	if len(items) == 0 {
+		return int(C.wa_pick_archived_back(nil, 0))
+	}
+	cs := make([]C.wa_bar_item, len(items))
+	for i, it := range items {
+		cs[i] = C.wa_bar_item{heading: C.bool(it.heading), labeled: C.bool(it.labeled), back: C.bool(it.back), pressable: C.bool(it.pressable)}
+	}
+	return int(C.wa_pick_archived_back(&cs[0], C.long(len(cs))))
+}

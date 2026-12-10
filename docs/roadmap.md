@@ -22,8 +22,4 @@ Notarization needs a paid Apple Developer Program membership, a Developer ID cer
 Open enhancement requests
 -------------------------
 
-Smaller improvements are tracked as GitHub issues with the [`enhancement` label](https://github.com/swade1987/whatsapp-mcp/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement). At the time of writing they include:
-
-- [#39](https://github.com/swade1987/whatsapp-mcp/issues/39): return WhatsApp to the main chat list after drafting into an archived chat.
-
-The label link is the current list. To suggest something new, open a feature request and describe the problem it solves before the solution. Help is welcome on any issue labelled [`help wanted`](https://github.com/swade1987/whatsapp-mcp/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22); see [CONTRIBUTING.md](../CONTRIBUTING.md).
+Smaller improvements are tracked as GitHub issues with the [`enhancement` label](https://github.com/swade1987/whatsapp-mcp/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement), and that label is the current list. To suggest something new, open a feature request and describe the problem it solves before the solution. Help is welcome on any issue labelled [`help wanted`](https://github.com/swade1987/whatsapp-mcp/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22); see [CONTRIBUTING.md](../CONTRIBUTING.md).

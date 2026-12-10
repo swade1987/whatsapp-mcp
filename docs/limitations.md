@@ -54,9 +54,9 @@ Groups, and one-to-one chats whose phone number WhatsApp does not store, can onl
 
 On the WhatsApp version measured so far, the Archived list is a different container from the chat list, so this scrolling cannot yet reach an archived chat whose row is below the fold. Tracked in [#39](https://github.com/swade1987/whatsapp-mcp/issues/39).
 
-### Drafting into an archived chat leaves the Archived list showing
+### Going back from the Archived list is best effort
 
-To reach an archived chat without a phone number, drafting opens the Archived list and does not go back afterwards; the draft is correct, but WhatsApp is left on a different screen. Tracked in [#39](https://github.com/swade1987/whatsapp-mcp/issues/39).
+To reach an archived chat without a phone number, drafting opens the Archived list, presses the chat's row, then presses the list's Back button to return to the main chat list. If that Back button cannot be found or pressed, the draft is still placed and checked, and WhatsApp is left on the Archived list; press Back yourself. Only archived rows on screen can be reached, as for the main chat list.
 
 ### Archived chats need WhatsApp in English
 
