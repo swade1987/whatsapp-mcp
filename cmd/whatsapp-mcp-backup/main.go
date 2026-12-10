@@ -11,11 +11,19 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
 // target is the absolute path of whatsapp-mcp, set at build time with
 // -ldflags "-X main.target=<path>". It is deliberately not configurable at run time.
 var target string
+
+// stopWait is how long the launcher waits for whatsapp-mcp to exit after passing on a stop signal,
+// before killing it. launchd kills the launcher itself 20 seconds after asking it to stop, so this is
+// shorter: the child is gone before the launcher is.
+const stopWait = 10 * time.Second
 
 // replaceAdvice says how to replace a launcher that cannot run its target. A new launcher has no
 // Full Disk Access grant, so the advice includes granting it again.
@@ -35,14 +43,50 @@ func run(target string, args []string, stdout, stderr io.Writer) int {
 			target, replaceAdvice)
 		return 1
 	}
+	// Catch stop signals before starting the child, so none can kill the launcher and orphan it.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+	defer signal.Stop(signals)
+
 	cmd := exec.CommandContext(context.Background(), target, args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "whatsapp-mcp-backup: run %s: %v\n", target, err)
+		return 1
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	// launchd stops the job by sending SIGTERM to this process only. Pass each stop signal on, and
+	// kill the child if it is still running stopWait after the first, so it never outlives the
+	// launcher holding the backup lock.
+	var kill <-chan time.Time
+	for {
+		select {
+		case sig := <-signals:
+			_ = cmd.Process.Signal(sig)
+			if kill == nil {
+				kill = time.After(stopWait)
+			}
+		case <-kill:
+			_ = cmd.Process.Kill()
+		case err := <-done:
+			return exitCode(err, target, stderr)
+		}
+	}
+}
+
+// exitCode turns the child's exit into the launcher's: the same status, or 128 plus the signal number
+// if a signal ended it, as a shell reports it.
+func exitCode(err error, target string, stderr io.Writer) int {
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
 		return 0
 	case errors.As(err, &exitErr):
+		if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
 		return exitErr.ExitCode()
 	default:
 		_, _ = fmt.Fprintf(stderr, "whatsapp-mcp-backup: run %s: %v\n", target, err)
