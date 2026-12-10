@@ -13,7 +13,8 @@ import (
 
 // EnsureModel makes sure the Whisper model is present at transcribe.ModelPath(stateDir), fetching it
 // from url with get only if it is absent. A file there of any size other than ModelSize counts as
-// absent and is replaced. Callers pass ModelURL and GetModel; the parameters exist for tests.
+// absent and is replaced; a correctly sized file is not re-hashed. Callers pass ModelURL and GetModel;
+// the parameters exist for tests.
 // The state and models directories are made private (0700) even if they already exist, because the
 // state directory holds transcripts of the user's messages.
 // The download goes to a ".part" file that is renamed into place only once get succeeds, so a failed

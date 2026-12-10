@@ -54,7 +54,7 @@ func HTTPGet(ctx context.Context, url string, w io.Writer) error {
 		return fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		return fmt.Errorf("read %s: %w", url, err)
+		return fmt.Errorf("download %s: %w", url, err)
 	}
 	return nil
 }
