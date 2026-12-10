@@ -1,0 +1,62 @@
+// Package serve implements `whatsapp-mcp serve`, the MCP server an MCP client talks to over stdio.
+package serve
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/urfave/cli/v2"
+
+	"github.com/swade1987/whatsapp-mcp/pkg/common"
+	"github.com/swade1987/whatsapp-mcp/pkg/draft"
+	"github.com/swade1987/whatsapp-mcp/pkg/store"
+	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
+)
+
+// Run serves s on transport until the client disconnects or ctx ends.
+func Run(ctx context.Context, s *Server, transport mcp.Transport) error {
+	return s.New().Run(ctx, transport)
+}
+
+// Execute opens the real store, transcriber and drafter and serves over stdio.
+// stdout carries the protocol; logs go to stderr.
+func Execute(c *cli.Context) error {
+	st, err := store.Open(c.String("container-dir"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	state := c.String("state-dir")
+	tcfg := transcribe.DefaultConfig()
+	tcfg.StateDir = state
+	tcfg.Model = filepath.Join(state, "models", "ggml-large-v3-turbo.bin")
+	tr, err := transcribe.New(tcfg)
+	if err != nil {
+		return fmt.Errorf("start transcriber: %w", err)
+	}
+	defer func() { _ = tr.Close() }()
+
+	env := draft.DefaultEnv()
+	env.LockPath = filepath.Join(state, "draft.lock")
+
+	s := &Server{Store: st, Voice: tr, Drafter: draft.New(st, env)}
+	return Run(c.Context, s, &mcp.StdioTransport{})
+}
+
+func init() {
+	common.RegisterCommand(&cli.Command{
+		Name:        "serve",
+		Usage:       "serve WhatsApp tools to an MCP client over stdio",
+		Description: "Runs the MCP server. Your MCP client starts this command and talks to it over stdin and stdout.",
+		Before:      common.Before,
+		Flags: append(common.Flags(),
+			&cli.StringFlag{Name: "container-dir", Usage: "WhatsApp's group container directory", Value: store.DefaultContainerDir()},
+			&cli.StringFlag{Name: "state-dir", Usage: "where transcripts, models and the draft lock live",
+				Value: transcribe.DefaultConfig().StateDir},
+		),
+		Action: Execute,
+	})
+}

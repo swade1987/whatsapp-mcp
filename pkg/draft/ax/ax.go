@@ -1,0 +1,279 @@
+//go:build darwin
+
+// Package ax reads and drives the WhatsApp desktop app through the native
+// macOS Accessibility API (cgo). It is the low-level layer under the drafting
+// procedure: it finds elements by AXIdentifier, reads and sets attributes, and
+// presses elements. The only action it ever performs is AXPress; it never
+// synthesizes input and never brings an app forward. Safety checks (which chat
+// is open, whether the message box is empty) belong to the caller.
+//
+// Every function is safe to call from any goroutine: the Accessibility
+// and process APIs used are not tied to a thread, so no
+// runtime.LockOSThread is needed. AppKit is deliberately not used: its view of
+// running and frontmost apps is refreshed only by the main run loop, which a
+// Go process never runs, so it goes stale; the active app is read from
+// lsappinfo instead (FrontmostBundleID).
+package ax
+
+/*
+#cgo CFLAGS: -Wall
+#cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation
+#include <stdlib.h>
+#include "ax_darwin.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"unsafe"
+)
+
+// BundleID is the WhatsApp desktop app's bundle identifier.
+const BundleID = "net.whatsapp.WhatsApp"
+
+// AXIdentifiers of the elements this package uses (measured, see the design spec).
+const (
+	idHeader   = "NavigationBar_HeaderViewButton"
+	idComposer = "ChatBar_ComposerTextView"
+	idChatList = "ChatListView_TableView"
+)
+
+// messagingTimeout bounds each Accessibility call, in seconds. OpenApp sets it
+// as the process-wide default (on the system-wide element), because a timeout
+// set on one element covers only that element, not the windows and children
+// found from it. A lookup stops at the first call that times out or finds the
+// app gone and returns that error, so a hung WhatsApp costs about one timeout
+// per lookup rather than one per element.
+const messagingTimeout = 3.0
+
+// Sentinel errors.
+var (
+	ErrNotRunning = errors.New("ax: WhatsApp is not running")
+	ErrNotTrusted = errors.New("ax: this process is not trusted for Accessibility")
+	ErrNoWindow   = errors.New("ax: WhatsApp has no window")
+	ErrNotFound   = errors.New("ax: element not found")
+	// ErrAmbiguous means more than one visible chat row has the requested name.
+	ErrAmbiguous = errors.New("ax: more than one chat row has that name")
+)
+
+// AXError is an Accessibility API error code (AXError) with no sentinel of its own.
+type AXError int
+
+func (e AXError) Error() string { return fmt.Sprintf("ax: accessibility error %d", int(e)) }
+
+// toError maps a status from the C side to a Go error.
+func toError(rc C.int) error {
+	switch rc {
+	case C.WA_OK:
+		return nil
+	case C.WA_NO_WINDOW:
+		return ErrNoWindow
+	case C.WA_NOT_FOUND:
+		return ErrNotFound
+	case C.WA_AMBIGUOUS:
+		return ErrAmbiguous
+	case C.WA_BAD_TYPE:
+		return errors.New("ax: attribute is not a string")
+	case C.WA_BAD_TEXT:
+		return errors.New("ax: text is not valid UTF-8")
+	case C.WA_NO_MEMORY:
+		return errors.New("ax: out of memory")
+	case C.kAXErrorAPIDisabled:
+		return ErrNotTrusted
+	case C.kAXErrorInvalidUIElement:
+		// The app (and so every element from it) has gone away. A timeout
+		// (kAXErrorCannotComplete) stays a plain AXError: a busy app is not a
+		// quit one.
+		return fmt.Errorf("%w: %w", ErrNotRunning, AXError(rc))
+	default:
+		return AXError(rc)
+	}
+}
+
+// Trusted reports whether this process may use the Accessibility API
+// (AXIsProcessTrusted).
+func Trusted() bool { return C.wa_trusted() != 0 }
+
+// App is a handle on the running WhatsApp app. Its methods may be called from
+// any goroutine, but Close must not run concurrently with them.
+type App struct {
+	ref C.AXUIElementRef
+	pid C.pid_t
+}
+
+// OpenApp returns a handle on the running WhatsApp app, or ErrNotRunning or
+// ErrNotTrusted. The process is looked up afresh from the kernel's process
+// list on every call, so a relaunched WhatsApp is found. It also sets the
+// process-wide Accessibility messaging timeout to 3 s (see messagingTimeout).
+func OpenApp() (*App, error) {
+	if !Trusted() {
+		return nil, ErrNotTrusted
+	}
+	cs := C.CString(BundleID)
+	defer C.free(unsafe.Pointer(cs))
+	pid := C.wa_pid_for_bundle(cs)
+	if pid <= 0 {
+		return nil, ErrNotRunning
+	}
+	ref := C.wa_create_app(pid, messagingTimeout)
+	if ref == 0 {
+		return nil, ErrNotRunning
+	}
+	return &App{ref: ref, pid: pid}, nil
+}
+
+// Close releases the handle. It is safe to call more than once.
+func (a *App) Close() {
+	if a.ref != 0 {
+		C.wa_release(a.ref)
+		a.ref = 0
+	}
+}
+
+// HasWindow reports whether WhatsApp has at least one window open.
+func (a *App) HasWindow() bool {
+	w, err := a.window()
+	if err != nil {
+		return false
+	}
+	C.wa_release(w)
+	return true
+}
+
+// window returns an owned reference to WhatsApp's first window.
+func (a *App) window() (C.AXUIElementRef, error) {
+	if a.ref == 0 {
+		return 0, ErrNotRunning
+	}
+	var w C.AXUIElementRef
+	if err := toError(C.wa_first_window(a.ref, &w)); err != nil { //nolint:gocritic // cgo pointer-check false positive
+		return 0, err
+	}
+	return w, nil
+}
+
+// find returns an owned reference to the element with the given AXIdentifier,
+// searching depth-first from the first window with the message list, buttons
+// and the chat list pruned (a target that is itself a button is still found).
+func (a *App) find(identifier string) (C.AXUIElementRef, error) {
+	w, err := a.window()
+	if err != nil {
+		return 0, err
+	}
+	defer C.wa_release(w)
+	cs := C.CString(identifier)
+	defer C.free(unsafe.Pointer(cs))
+	var el C.AXUIElementRef
+	if err := toError(C.wa_find(w, cs, &el)); err != nil { //nolint:gocritic // cgo pointer-check false positive
+		if errors.Is(err, ErrNotFound) {
+			return 0, fmt.Errorf("%w: %s", ErrNotFound, identifier)
+		}
+		return 0, err
+	}
+	return el, nil
+}
+
+// readString finds the element and returns one of its string attributes. A
+// missing value reads as "".
+func (a *App) readString(identifier, attribute string) (string, error) {
+	el, err := a.find(identifier)
+	if err != nil {
+		return "", err
+	}
+	defer C.wa_release(el)
+	ca := C.CString(attribute)
+	defer C.free(unsafe.Pointer(ca))
+	var out *C.char
+	if err := toError(C.wa_copy_string(el, ca, &out)); err != nil { //nolint:gocritic // cgo pointer-check false positive
+		return "", err
+	}
+	defer C.free(unsafe.Pointer(out))
+	return C.GoString(out), nil
+}
+
+// ChatTitle returns the open chat's name: the AXDescription of the chat
+// header button, as-is (it may contain U+200E).
+func (a *App) ChatTitle() (string, error) {
+	return a.readString(idHeader, "AXDescription")
+}
+
+// ComposerValue returns the message box's current text (AXValue).
+func (a *App) ComposerValue() (string, error) {
+	return a.readString(idComposer, "AXValue")
+}
+
+// SetComposerValue sets the message box's text (AXValue). It does not verify
+// the result; read it back with ComposerValue.
+func (a *App) SetComposerValue(text string) error {
+	el, err := a.find(idComposer)
+	if err != nil {
+		return err
+	}
+	defer C.wa_release(el)
+	// C.CString copies all len(text) bytes (an embedded NUL included) and the
+	// explicit length makes the C side use exactly those bytes.
+	cs := C.CString(text)
+	defer C.free(unsafe.Pointer(cs))
+	return toError(C.wa_set_value(el, cs, C.long(len(text))))
+}
+
+// VisibleChatRows returns the AXDescription of each chat row the chat list
+// currently exposes (only on-screen rows), as-is, in list order. The archive
+// cell is not a chat and is left out.
+func (a *App) VisibleChatRows() ([]string, error) {
+	list, err := a.find(idChatList)
+	if err != nil {
+		return nil, err
+	}
+	defer C.wa_release(list)
+	var strs **C.char
+	var n C.long
+	if err := toError(C.wa_row_descriptions(list, &strs, &n)); err != nil { //nolint:gocritic // cgo pointer-check false positive
+		return nil, err
+	}
+	defer C.wa_free_strings(strs, n)
+	rows := make([]string, 0, int(n))
+	for _, p := range unsafe.Slice(strs, int(n)) {
+		rows = append(rows, C.GoString(p))
+	}
+	return rows, nil
+}
+
+// PressChatRow presses the visible chat row whose AXDescription equals name
+// exactly (pass a value returned by VisibleChatRows). It returns ErrNotFound
+// if no visible row matches and ErrAmbiguous if more than one does.
+func (a *App) PressChatRow(name string) error {
+	list, err := a.find(idChatList)
+	if err != nil {
+		return err
+	}
+	defer C.wa_release(list)
+	cs := C.CString(name)
+	defer C.free(unsafe.Pointer(cs))
+	if err := toError(C.wa_press_row(list, cs)); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%w: chat row %q", ErrNotFound, name)
+		}
+		return err
+	}
+	return nil
+}
+
+// PressArchived presses the pressable element labeled "Archived" inside the
+// chat list's archive cell, opening the archived chats. It returns ErrNotFound
+// if the cell is not visible.
+func (a *App) PressArchived() error {
+	list, err := a.find(idChatList)
+	if err != nil {
+		return err
+	}
+	defer C.wa_release(list)
+	if err := toError(C.wa_press_archived(list)); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%w: archived entry", ErrNotFound)
+		}
+		return err
+	}
+	return nil
+}

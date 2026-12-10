@@ -1,0 +1,551 @@
+// C side of package ax. See ax_darwin.h for the ownership rule.
+//
+// Memory: every CF object obtained from a Copy or Create call is released on
+// every path before the function returns. Elements read out of a children
+// array are borrowed from that array; one that outlives it is CFRetain'ed
+// first.
+//
+// Liveness: nothing here uses AppKit's NSWorkspace or NSRunningApplication.
+// Their state is refreshed by notifications on the main run loop, which a Go
+// process never runs, so it goes stale (measured: frontmostApplication stuck
+// on one app for minutes). Processes are read from the kernel (proc_*) on
+// every call. The active app is read in Go (front.go) through lsappinfo.
+
+#include <ApplicationServices/ApplicationServices.h>
+#include <dispatch/dispatch.h>
+#include <libproc.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ax_darwin.h"
+
+// Pruning limits for the depth-first search. The design spike measured
+// 65-120 ms per lookup with these values.
+static const int kMaxDepth = 40;
+static const int kMaxNodes = 6000;
+
+// An error that ends a lookup: the app stopped answering within the messaging
+// timeout, or it has gone away. Anything else (no value, unsupported
+// attribute) only means this element lacks the attribute.
+static bool is_fatal(AXError err) {
+	return err == kAXErrorCannotComplete || err == kAXErrorInvalidUIElement;
+}
+
+// Owned UTF-8 copy of a CFString, or NULL if it cannot be converted.
+static char *copy_utf8(CFStringRef s) {
+	CFIndex len = CFStringGetLength(s);
+	CFIndex size = CFStringGetMaximumSizeForEncoding(len, kCFStringEncodingUTF8) + 1;
+	char *buf = malloc((size_t)size);
+	if (buf == NULL) {
+		return NULL;
+	}
+	if (!CFStringGetCString(s, buf, size, kCFStringEncodingUTF8)) {
+		free(buf);
+		return NULL;
+	}
+	return buf;
+}
+
+// Copies a string-valued attribute into *out (owned), or sets *out to NULL if
+// the attribute is missing or not a string. Returns a fatal AXError, or
+// kAXErrorSuccess.
+static AXError copy_string_attr(AXUIElementRef el, CFStringRef attr, CFStringRef *out) {
+	*out = NULL;
+	CFTypeRef v = NULL;
+	AXError err = AXUIElementCopyAttributeValue(el, attr, &v);
+	if (err != kAXErrorSuccess || v == NULL) {
+		return is_fatal(err) ? err : kAXErrorSuccess;
+	}
+	if (CFGetTypeID(v) != CFStringGetTypeID()) {
+		CFRelease(v);
+		return kAXErrorSuccess;
+	}
+	*out = (CFStringRef)v;
+	return kAXErrorSuccess;
+}
+
+// Sets *eq to whether the attribute equals want. Returns a fatal AXError, or
+// kAXErrorSuccess.
+static AXError attr_equals(AXUIElementRef el, CFStringRef attr, CFStringRef want, bool *eq) {
+	CFStringRef v = NULL;
+	AXError err = copy_string_attr(el, attr, &v);
+	*eq = v != NULL && CFEqual(v, want);
+	if (v != NULL) {
+		CFRelease(v);
+	}
+	return err;
+}
+
+// Copies the children array into *out (owned). Returns the AXError as is, or
+// kAXErrorNoValue if the value is missing or not an array.
+static AXError copy_children(AXUIElementRef el, CFArrayRef *out) {
+	CFTypeRef v = NULL;
+	AXError err = AXUIElementCopyAttributeValue(el, kAXChildrenAttribute, &v);
+	if (err != kAXErrorSuccess) {
+		return err;
+	}
+	if (v == NULL || CFGetTypeID(v) != CFArrayGetTypeID()) {
+		if (v != NULL) {
+			CFRelease(v);
+		}
+		return kAXErrorNoValue;
+	}
+	*out = (CFArrayRef)v;
+	return kAXErrorSuccess;
+}
+
+int wa_trusted(void) {
+	return AXIsProcessTrusted() ? 1 : 0;
+}
+
+// The bundle identifier of the app whose main executable pid is running, read
+// from the app bundle on disk, or NULL (owned otherwise). A main executable
+// lives directly in <bundle>.app/Contents/MacOS/; helpers nested inside
+// another bundle resolve to their own bundle, not the outer app's.
+static CFStringRef copy_bundle_id_for_pid(pid_t pid) {
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	if (proc_pidpath(pid, path, sizeof(path)) <= 0) {
+		return NULL;
+	}
+	static const char kMacOS[] = "/Contents/MacOS/";
+	char *last = NULL;
+	for (char *p = strstr(path, kMacOS); p != NULL; p = strstr(p + 1, kMacOS)) {
+		last = p;
+	}
+	if (last == NULL || strchr(last + strlen(kMacOS), '/') != NULL) {
+		return NULL;
+	}
+	*last = '\0';
+	CFURLRef url = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)path, (CFIndex)strlen(path), true);
+	if (url == NULL) {
+		return NULL;
+	}
+	CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, url);
+	CFRelease(url);
+	if (bundle == NULL) {
+		return NULL;
+	}
+	CFStringRef id = CFBundleGetIdentifier(bundle);
+	if (id != NULL) {
+		CFRetain(id);
+	}
+	CFRelease(bundle);
+	return id;
+}
+
+pid_t wa_pid_for_bundle(const char *bundle_id) {
+	CFStringRef want = CFStringCreateWithCString(kCFAllocatorDefault, bundle_id, kCFStringEncodingUTF8);
+	if (want == NULL) {
+		return 0;
+	}
+	int n = proc_listallpids(NULL, 0);
+	if (n <= 0) {
+		CFRelease(want);
+		return 0;
+	}
+	n += 64; // room for processes started between the two calls
+	pid_t *pids = calloc((size_t)n, sizeof(pid_t));
+	if (pids == NULL) {
+		CFRelease(want);
+		return 0;
+	}
+	int got = proc_listallpids(pids, n * (int)sizeof(pid_t));
+	pid_t found = 0;
+	for (int i = 0; i < got && found == 0; i++) {
+		if (pids[i] <= 0) {
+			continue;
+		}
+		CFStringRef id = copy_bundle_id_for_pid(pids[i]);
+		if (id != NULL) {
+			if (CFEqual(id, want)) {
+				found = pids[i];
+			}
+			CFRelease(id);
+		}
+	}
+	free(pids);
+	CFRelease(want);
+	return found;
+}
+
+AXUIElementRef wa_create_app(pid_t pid, float timeout_seconds) {
+	// A timeout set on an element covers that element only; set on the
+	// system-wide element it becomes the process-wide default, which is what
+	// covers the windows and children found from the app element.
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		AXUIElementRef sys = AXUIElementCreateSystemWide();
+		AXUIElementSetMessagingTimeout(sys, timeout_seconds);
+		CFRelease(sys);
+	});
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
+	if (app != NULL) {
+		AXUIElementSetMessagingTimeout(app, timeout_seconds);
+	}
+	return app;
+}
+
+void wa_release(AXUIElementRef el) {
+	if (el != NULL) {
+		CFRelease(el);
+	}
+}
+
+int wa_first_window(AXUIElementRef app, AXUIElementRef *out) {
+	CFTypeRef v = NULL;
+	AXError err = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &v);
+	if (err == kAXErrorNoValue) {
+		return WA_NO_WINDOW;
+	}
+	if (err != kAXErrorSuccess) {
+		return err;
+	}
+	if (v == NULL || CFGetTypeID(v) != CFArrayGetTypeID()) {
+		if (v != NULL) {
+			CFRelease(v);
+		}
+		return WA_NO_WINDOW;
+	}
+	CFArrayRef wins = (CFArrayRef)v;
+	int rc = WA_NO_WINDOW;
+	if (CFArrayGetCount(wins) > 0) {
+		AXUIElementRef w = (AXUIElementRef)CFArrayGetValueAtIndex(wins, 0);
+		CFRetain(w);
+		*out = w;
+		rc = WA_OK;
+	}
+	CFRelease(wins);
+	return rc;
+}
+
+// Sets *skip to whether the search must not descend into el. The message
+// list is huge and never holds a target; buttons hold only their own labels;
+// the chat list is reached through its own identifier, never by walking
+// through it. Returns a fatal AXError, or kAXErrorSuccess.
+static AXError prune(AXUIElementRef el, CFStringRef identifier, bool *skip) {
+	if (identifier != NULL &&
+	    (CFEqual(identifier, CFSTR("ChatMessagesTableView")) || CFEqual(identifier, CFSTR("ChatListView_TableView")))) {
+		*skip = true;
+		return kAXErrorSuccess;
+	}
+	return attr_equals(el, kAXRoleAttribute, kAXButtonRole, skip);
+}
+
+// Returns WA_OK with *out set (owned), WA_NOT_FOUND, or the fatal AXError
+// that ended the search.
+static int walk(AXUIElementRef el, CFStringRef want, int depth, int *visited, AXUIElementRef *out) {
+	if (depth > kMaxDepth) {
+		return WA_NOT_FOUND;
+	}
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : WA_NOT_FOUND;
+	}
+	int rc = WA_NOT_FOUND;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && rc == WA_NOT_FOUND && *visited < kMaxNodes; i++) {
+		(*visited)++;
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		CFStringRef id = NULL;
+		err = copy_string_attr(k, CFSTR("AXIdentifier"), &id);
+		bool skip = false;
+		if (err != kAXErrorSuccess) {
+			rc = err;
+		} else if (id != NULL && CFEqual(id, want)) {
+			// Matched before pruning, so a target that is itself a button
+			// (the chat header) is still found.
+			CFRetain(k);
+			*out = k;
+			rc = WA_OK;
+		} else if ((err = prune(k, id, &skip)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (!skip) {
+			rc = walk(k, want, depth + 1, visited, out);
+		}
+		if (id != NULL) {
+			CFRelease(id);
+		}
+	}
+	CFRelease(kids);
+	return rc;
+}
+
+int wa_find(AXUIElementRef root, const char *identifier, AXUIElementRef *out) {
+	CFStringRef want = CFStringCreateWithCString(kCFAllocatorDefault, identifier, kCFStringEncodingUTF8);
+	if (want == NULL) {
+		return WA_BAD_TEXT;
+	}
+	// Probe the root once so a disabled API reports as such rather than as
+	// "not found".
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(root, &kids);
+	if (err != kAXErrorSuccess) {
+		CFRelease(want);
+		return err == kAXErrorNoValue ? WA_NOT_FOUND : err;
+	}
+	CFRelease(kids);
+
+	int visited = 0;
+	int rc = walk(root, want, 0, &visited, out);
+	CFRelease(want);
+	return rc;
+}
+
+int wa_copy_string(AXUIElementRef el, const char *attribute, char **out) {
+	CFStringRef attr = CFStringCreateWithCString(kCFAllocatorDefault, attribute, kCFStringEncodingUTF8);
+	if (attr == NULL) {
+		return WA_BAD_TEXT;
+	}
+	CFTypeRef v = NULL;
+	AXError err = AXUIElementCopyAttributeValue(el, attr, &v);
+	CFRelease(attr);
+	if (err == kAXErrorNoValue || (err == kAXErrorSuccess && v == NULL)) {
+		*out = strdup("");
+		return *out == NULL ? WA_NO_MEMORY : WA_OK;
+	}
+	if (err != kAXErrorSuccess) {
+		return err;
+	}
+	if (CFGetTypeID(v) != CFStringGetTypeID()) {
+		CFRelease(v);
+		return WA_BAD_TYPE;
+	}
+	char *s = copy_utf8((CFStringRef)v);
+	CFRelease(v);
+	if (s == NULL) {
+		return WA_BAD_TEXT;
+	}
+	*out = s;
+	return WA_OK;
+}
+
+int wa_set_value(AXUIElementRef el, const char *utf8, long len) {
+	CFStringRef s = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)utf8, (CFIndex)len, kCFStringEncodingUTF8, false);
+	if (s == NULL) {
+		return WA_BAD_TEXT;
+	}
+	AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);
+	CFRelease(s);
+	return err;
+}
+
+static AXError is_archive_cell(AXUIElementRef el, bool *yes) {
+	return attr_equals(el, CFSTR("AXIdentifier"), CFSTR("ChatListView_archiveCell"), yes);
+}
+
+int wa_row_descriptions(AXUIElementRef list, char ***out, long *count) {
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(list, &kids);
+	if (err == kAXErrorNoValue) {
+		*out = NULL;
+		*count = 0;
+		return WA_OK;
+	}
+	if (err != kAXErrorSuccess) {
+		return err;
+	}
+	CFIndex n = CFArrayGetCount(kids);
+	char **strs = calloc((size_t)(n > 0 ? n : 1), sizeof(char *));
+	if (strs == NULL) {
+		CFRelease(kids);
+		return WA_NO_MEMORY;
+	}
+	long m = 0;
+	int rc = WA_OK;
+	for (CFIndex i = 0; i < n && rc == WA_OK; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		bool archive = false;
+		if ((err = is_archive_cell(k, &archive)) != kAXErrorSuccess) {
+			rc = err;
+			break;
+		}
+		if (archive) {
+			continue;
+		}
+		CFStringRef d = NULL;
+		if ((err = copy_string_attr(k, kAXDescriptionAttribute, &d)) != kAXErrorSuccess) {
+			rc = err;
+			break;
+		}
+		if (d == NULL) {
+			continue;
+		}
+		char *s = copy_utf8(d);
+		CFRelease(d);
+		if (s != NULL) {
+			strs[m++] = s;
+		}
+	}
+	CFRelease(kids);
+	if (rc != WA_OK) {
+		wa_free_strings(strs, m);
+		return rc;
+	}
+	*out = strs;
+	*count = m;
+	return WA_OK;
+}
+
+void wa_free_strings(char **strs, long count) {
+	if (strs == NULL) {
+		return;
+	}
+	for (long i = 0; i < count; i++) {
+		free(strs[i]);
+	}
+	free(strs);
+}
+
+int wa_press_row(AXUIElementRef list, const char *description) {
+	CFStringRef want = CFStringCreateWithCString(kCFAllocatorDefault, description, kCFStringEncodingUTF8);
+	if (want == NULL) {
+		return WA_BAD_TEXT;
+	}
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(list, &kids);
+	if (err != kAXErrorSuccess) {
+		CFRelease(want);
+		return err == kAXErrorNoValue ? WA_NOT_FOUND : err;
+	}
+	AXUIElementRef match = NULL;
+	int matches = 0;
+	int rc = WA_OK;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		bool archive = false;
+		bool eq = false;
+		if ((err = is_archive_cell(k, &archive)) != kAXErrorSuccess ||
+		    (!archive && (err = attr_equals(k, kAXDescriptionAttribute, want, &eq)) != kAXErrorSuccess)) {
+			rc = err;
+			break;
+		}
+		if (!archive && eq) {
+			match = k;
+			matches++;
+		}
+	}
+	if (rc == WA_OK) {
+		if (matches == 0) {
+			rc = WA_NOT_FOUND;
+		} else if (matches > 1) {
+			// Two visible chats share the name; pressing either could open
+			// the wrong one.
+			rc = WA_AMBIGUOUS;
+		} else {
+			rc = AXUIElementPerformAction(match, kAXPressAction);
+		}
+	}
+	CFRelease(kids);
+	CFRelease(want);
+	return rc;
+}
+
+// Sets *yes to whether the label of el, with U+200E (left-to-right mark) and
+// surrounding whitespace removed, equals "Archived". Returns a fatal AXError,
+// or kAXErrorSuccess.
+static AXError labelled_archived(AXUIElementRef el, bool *yes) {
+	*yes = false;
+	CFStringRef attrs[] = {kAXDescriptionAttribute, kAXTitleAttribute};
+	for (size_t i = 0; i < sizeof(attrs) / sizeof(attrs[0]) && !*yes; i++) {
+		CFStringRef v = NULL;
+		AXError err = copy_string_attr(el, attrs[i], &v);
+		if (err != kAXErrorSuccess) {
+			return err;
+		}
+		if (v == NULL) {
+			continue;
+		}
+		CFMutableStringRef m = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, v);
+		CFRelease(v);
+		if (m == NULL) {
+			continue;
+		}
+		const UniChar lrm = 0x200E;
+		CFStringRef mark = CFStringCreateWithCharacters(kCFAllocatorDefault, &lrm, 1);
+		if (mark != NULL) {
+			CFStringFindAndReplace(m, mark, CFSTR(""), CFRangeMake(0, CFStringGetLength(m)), 0);
+			CFRelease(mark);
+		}
+		CFStringTrimWhitespace(m);
+		*yes = CFEqual(m, CFSTR("Archived"));
+		CFRelease(m);
+	}
+	return kAXErrorSuccess;
+}
+
+// Sets *yes to whether el offers AXPress. Returns a fatal AXError, or
+// kAXErrorSuccess.
+static AXError has_press(AXUIElementRef el, bool *yes) {
+	*yes = false;
+	CFArrayRef names = NULL;
+	AXError err = AXUIElementCopyActionNames(el, &names);
+	if (err != kAXErrorSuccess || names == NULL) {
+		return is_fatal(err) ? err : kAXErrorSuccess;
+	}
+	*yes = CFArrayContainsValue(names, CFRangeMake(0, CFArrayGetCount(names)), kAXPressAction);
+	CFRelease(names);
+	return kAXErrorSuccess;
+}
+
+// Depth-first search under the archive cell for a pressable element labelled
+// "Archived". The cell is small, so nothing is pruned. Returns WA_OK with
+// *out set (owned), WA_NOT_FOUND, or the fatal AXError that ended it.
+static int find_archived(AXUIElementRef el, int depth, AXUIElementRef *out) {
+	if (depth > kMaxDepth) {
+		return WA_NOT_FOUND;
+	}
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : WA_NOT_FOUND;
+	}
+	int rc = WA_NOT_FOUND;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && rc == WA_NOT_FOUND; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		bool labelled = false;
+		bool pressable = false;
+		if ((err = labelled_archived(k, &labelled)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (labelled && (err = has_press(k, &pressable)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (labelled && pressable) {
+			CFRetain(k);
+			*out = k;
+			rc = WA_OK;
+		} else {
+			rc = find_archived(k, depth + 1, out);
+		}
+	}
+	CFRelease(kids);
+	return rc;
+}
+
+int wa_press_archived(AXUIElementRef list) {
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(list, &kids);
+	if (err != kAXErrorSuccess) {
+		return err == kAXErrorNoValue ? WA_NOT_FOUND : err;
+	}
+	AXUIElementRef target = NULL;
+	int rc = WA_NOT_FOUND;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && rc == WA_NOT_FOUND; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		bool archive = false;
+		if ((err = is_archive_cell(k, &archive)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (archive) {
+			rc = find_archived(k, 0, &target);
+		}
+	}
+	CFRelease(kids);
+	if (rc != WA_OK) {
+		return rc;
+	}
+	rc = AXUIElementPerformAction(target, kAXPressAction);
+	CFRelease(target);
+	return rc;
+}

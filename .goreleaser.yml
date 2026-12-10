@@ -1,0 +1,54 @@
+version: 2
+release:
+  github:
+    owner: swade1987
+    name: whatsapp-mcp
+builds:
+  - id: whatsapp-mcp
+    env:
+      - CGO_ENABLED=1
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      - -w
+      - -X '{{ .ModulePath }}/pkg/common.SUMMARY=v{{ .Version }}'
+      - -X '{{ .ModulePath }}/pkg/common.BRANCH={{ .Branch }}'
+      - -X '{{ .ModulePath }}/pkg/common.VERSION={{ .Tag }}'
+      - -X '{{ .ModulePath }}/pkg/common.COMMIT={{ .Commit }}'
+    overrides:
+      - goos: darwin
+        goarch: amd64
+        env:
+          - CC=clang
+          - CGO_CFLAGS=-arch x86_64
+          - CGO_LDFLAGS=-arch x86_64
+    mod_timestamp: '{{ .CommitTimestamp }}'
+sboms:
+  - artifacts: archive
+archives:
+  - id: whatsapp-mcp
+    ids:
+      - whatsapp-mcp
+    name_template: "{{ .ProjectName }}-v{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ .Arm }}"
+signs:
+  # ids must name the build and archive id above, or the binaries and archives go unsigned.
+  - ids:
+      - whatsapp-mcp
+    cmd: cosign
+    signature: "${artifact}.sig"
+    certificate: "${artifact}.pem"
+    args: ["sign-blob", "--yes", "--oidc-provider=github", "--oidc-issuer=https://token.actions.githubusercontent.com", "--output-certificate=${certificate}", "--output-signature=${signature}", "${artifact}"]
+    artifacts: all
+checksum:
+  name_template: "checksums.txt"
+snapshot:
+  version_template: '{{ trimprefix .Summary "v" }}'
+# We are skipping changelog because we are using semantic release
+changelog:
+  disable: true
