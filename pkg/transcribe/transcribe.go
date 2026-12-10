@@ -52,6 +52,11 @@ type Config struct {
 	MaxPerCall                       int
 }
 
+// ModelPath returns where the Whisper model lives inside stateDir.
+func ModelPath(stateDir string) string {
+	return filepath.Join(stateDir, "models", modelFile)
+}
+
 // DefaultConfig returns the standard locations; FFmpeg and Whisper are empty if not on PATH.
 func DefaultConfig() Config {
 	home, _ := os.UserHomeDir()
@@ -60,7 +65,7 @@ func DefaultConfig() Config {
 	whisper, _ := exec.LookPath("whisper-cli")
 	return Config{
 		StateDir:   state,
-		Model:      filepath.Join(state, "models", modelFile),
+		Model:      ModelPath(state),
 		FFmpeg:     ffmpeg,
 		Whisper:    whisper,
 		MaxPerCall: defaultMaxPerCall,
