@@ -15,8 +15,36 @@ permissions:
   contents: read
 
 jobs:
+  # Code scanning is not available to this repository while it is private, so the analysis would
+  # produce results with nowhere to go, at the cost of a macOS runner for several minutes per run.
+  # This job reads the visibility on a Linux runner and the analysis is skipped while private.
+  visibility:
+    name: visibility
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      private: ${{ steps.check.outputs.private }}
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Check repository visibility
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Fails the job, rather than skipping the analysis, if the visibility cannot be read.
+        run: |
+          private="$(gh api "repos/${REPO}" --jq .private)"
+          case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
+          echo "private=$private" | tee -a "$GITHUB_OUTPUT"
+
   analyze:
     name: codeql
+    needs: visibility
+    if: needs.visibility.outputs.private == 'false'
     # macOS: pkg/draft/ax uses cgo against the ApplicationServices and CoreFoundation frameworks,
     # which only exist on macOS, so the code cannot be built for analysis anywhere else.
     runs-on: macos-latest
@@ -30,25 +58,13 @@ jobs:
     steps:
       # No harden-runner on this macOS job: its macOS agent installer fails on GitHub's macOS
       # runners for this repository ("Failed to install macOS agent"), so it would monitor nothing
-      # while running a vendor installer under sudo. Linux jobs keep it.
+      # while running a vendor installer under sudo. The Linux job above keeps it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # Code scanning is not available to this repository while it is private, and uploading to it
-      # would fail the job. Analysis still runs; results are uploaded once the repository is public.
-      - name: Check repository visibility
-        id: visibility
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        # Fails the step, rather than skipping work below, if the visibility cannot be read.
-        run: |
-          private="$(gh api "repos/${REPO}" --jq .private)"
-          case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
-          echo "private=$private" | tee -a "$GITHUB_OUTPUT"
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: go
@@ -58,4 +74,3 @@ jobs:
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:go
-          upload: ${{ steps.visibility.outputs.private == 'true' && 'never' || 'always' }}
