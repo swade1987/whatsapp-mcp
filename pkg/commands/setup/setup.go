@@ -1,0 +1,325 @@
+// Package setup implements `whatsapp-mcp setup`, which takes a new install to a working one: it
+// downloads the transcription model, registers the server with your MCP clients, installs the hourly
+// backup job, and ends by listing the macOS permissions still to grant.
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
+)
+
+// Env is everything setup touches on the machine, so tests can stand in for it.
+type Env struct {
+	Out      io.Writer
+	Home     string
+	Bin      string // the path MCP clients run: the one the user runs, never a resolved Homebrew Cellar path
+	Launcher string // the backup launcher to copy into the state directory; "" if none was found
+	Euid     int
+	AppDirs  []string // where to look for Claude.app and Cursor.app
+	LookPath func(string) (string, error)
+	Run      pkgsetup.Runner
+	// Launchctl runs launchctl with args.
+	Launchctl func(args ...string) error
+	ModelURL  string
+	GetModel  pkgsetup.Getter
+	// CanReadWhatsApp and Trusted report whether this process has Full Disk Access and Accessibility.
+	// Claude Code runs the server from the terminal, so they stand for the terminal app's grants.
+	CanReadWhatsApp, Trusted func() bool
+}
+
+// Options are the command's flags.
+type Options struct {
+	Clients                            []string // empty means every client found on this Mac
+	SkipModel, SkipClients, SkipBackup bool
+	StateDir                           string
+}
+
+// Client names, as --client takes them.
+const (
+	ClaudeCode    = "claude-code"
+	ClaudeDesktop = "claude-desktop"
+	Cursor        = "cursor"
+)
+
+var allClients = []string{ClaudeCode, ClaudeDesktop, Cursor}
+
+// clientInfo describes an MCP client: its display name, the app macOS grants permissions to, and how
+// to restart it so it picks up a new server.
+type clientInfo struct {
+	name, app, restart string
+}
+
+var clients = map[string]clientInfo{
+	ClaudeCode: {"Claude Code", "your terminal app",
+		"Start a new Claude Code session: sessions already running do not see the change."},
+	ClaudeDesktop: {"Claude Desktop", "Claude",
+		"Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again."},
+	Cursor: {"Cursor", "Cursor", "Quit Cursor completely (Cursor > Quit Cursor) and open it again."},
+}
+
+// report collects what the user still has to do, and the steps that failed.
+type report struct {
+	out      io.Writer
+	failed   int
+	restarts []string
+	grants   []string
+}
+
+func (r *report) heading(s string) { _, _ = fmt.Fprintf(r.out, "\n%s\n", s) }
+func (r *report) linef(format string, a ...any) {
+	_, _ = fmt.Fprintf(r.out, "  "+format+"\n", a...)
+}
+
+func (r *report) fail(what string, err error) {
+	r.failed++
+	r.linef("%s: failed: %v", what, err)
+}
+
+// Run runs setup: the model, client and backup steps in that order, then the steps left to the user.
+// A failed step does not stop the later ones, but Run then returns an error; canceling ctx (Ctrl-C)
+// stops at once. Running it again changes nothing that is already set up.
+func Run(ctx context.Context, env *Env, opts Options) error {
+	if env.Euid == 0 {
+		return errors.New("setup must not run as root or with sudo: it sets up your own user account " +
+			"(your MCP client configs and a job in your login session), so run it again as yourself, without sudo")
+	}
+	if err := validateClients(opts.Clients); err != nil {
+		return err
+	}
+	r := &report{out: env.Out}
+
+	r.heading("Transcription model")
+	if err := modelStep(ctx, env, opts, r); err != nil {
+		return err
+	}
+	r.heading("MCP clients")
+	if opts.SkipClients {
+		r.linef("Skipped (--skip-clients).")
+	} else {
+		clientsStep(env, opts.Clients, r)
+	}
+	r.heading("Hourly backup")
+	backupStep(env, opts, r)
+
+	nextSteps(r)
+	if r.failed > 0 {
+		noun := "steps"
+		if r.failed == 1 {
+			noun = "step"
+		}
+		return fmt.Errorf("%d %s failed; see above, fix the cause and run setup again", r.failed, noun)
+	}
+	return nil
+}
+
+func validateClients(names []string) error {
+	for _, n := range names {
+		if _, ok := clients[n]; !ok {
+			return fmt.Errorf("unknown client %q: choose from %s", n, strings.Join(allClients, ", "))
+		}
+	}
+	return nil
+}
+
+// modelStep downloads the model if it is missing. It returns an error only when ctx was canceled.
+func modelStep(ctx context.Context, env *Env, opts Options, r *report) error {
+	if opts.SkipModel {
+		r.linef("Skipped (--skip-model). Voice notes are not transcribed until the model is downloaded.")
+		return nil
+	}
+	get := func(ctx context.Context, url string, w io.Writer) error {
+		r.linef("Downloading the Whisper model (about 1.6 GB). Press Ctrl-C to stop; running setup again starts it over.")
+		return env.GetModel(ctx, url, w)
+	}
+	path, downloaded, err := pkgsetup.EnsureModel(ctx, opts.StateDir, env.ModelURL, get)
+	switch {
+	case ctx.Err() != nil:
+		r.linef("Stopped. Nothing was left half-downloaded.")
+		return ctx.Err()
+	case err != nil:
+		r.fail("Model", err)
+	case downloaded:
+		r.linef("Downloaded and checked: %s", path)
+	default:
+		r.linef("Already present, not downloaded again: %s", path)
+	}
+	return nil
+}
+
+func clientsStep(env *Env, chosen []string, r *report) {
+	r.linef("Each client is set to run: %s serve", env.Bin)
+	explicit := len(chosen) > 0
+	for _, id := range allClients {
+		c := clients[id]
+		if explicit && !slices.Contains(chosen, id) {
+			continue
+		}
+		if !explicit {
+			if reason := missing(env, id); reason != "" {
+				r.linef("%s: skipped, %s.", c.name, reason)
+				continue
+			}
+		}
+		outcome, backup, err := register(env, id)
+		if err != nil {
+			r.fail(c.name, err)
+			continue
+		}
+		msg := fmt.Sprintf("%s: %s", c.name, outcome)
+		if backup != "" {
+			msg += ". Your previous config is saved at " + backup
+		}
+		r.linef("%s", msg)
+		if outcome != pkgsetup.Unchanged {
+			r.restarts = append(r.restarts, c.restart)
+			if id != ClaudeCode {
+				r.grants = append(r.grants, grant(c.app, c.app, fullDiskAccess, accessibility))
+			}
+		}
+		if id == ClaudeCode {
+			if g := terminalGrant(env); g != "" {
+				r.grants = append(r.grants, g)
+			}
+		}
+	}
+}
+
+const (
+	fullDiskAccess = "Full Disk Access"
+	accessibility  = "Accessibility"
+)
+
+// terminalGrant is the step granting this terminal what Claude Code needs and it lacks, or "".
+func terminalGrant(env *Env) string {
+	var perms []string
+	if !env.CanReadWhatsApp() {
+		perms = append(perms, fullDiskAccess)
+	}
+	if !env.Trusted() {
+		perms = append(perms, accessibility)
+	}
+	if len(perms) == 0 {
+		return ""
+	}
+	return grant("your terminal app", "the terminal app", perms...) + " This terminal does not have it yet; do the same for " +
+		"each terminal app you run claude in, then quit and reopen the terminal."
+}
+
+// missing says why a client looks absent from this Mac, or "" if it is there.
+func missing(env *Env, id string) string {
+	switch id {
+	case ClaudeCode:
+		if _, err := env.LookPath("claude"); err != nil {
+			return "the claude command is not on your PATH. Install Claude Code, then run setup again"
+		}
+	case ClaudeDesktop:
+		if !appInstalled(env, "Claude.app") {
+			return notFound(ClaudeDesktop)
+		}
+	case Cursor:
+		if !appInstalled(env, "Cursor.app") {
+			return notFound(Cursor)
+		}
+	}
+	return ""
+}
+
+func notFound(id string) string {
+	return "not found on this Mac. Run setup with --client " + id + " to set it up anyway"
+}
+
+func appInstalled(env *Env, app string) bool {
+	for _, dir := range env.AppDirs {
+		if info, err := os.Stat(filepath.Join(dir, app)); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func register(env *Env, id string) (pkgsetup.Outcome, string, error) {
+	switch id {
+	case ClaudeCode:
+		o, err := pkgsetup.RegisterClaudeCode(env.Run, env.LookPath, env.Home, env.Bin)
+		return o, "", err
+	case ClaudeDesktop:
+		return pkgsetup.RegisterJSONClient(
+			filepath.Join(env.Home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), env.Bin)
+	default:
+		return pkgsetup.RegisterJSONClient(filepath.Join(env.Home, ".cursor", "mcp.json"), env.Bin)
+	}
+}
+
+func backupStep(env *Env, opts Options, r *report) {
+	switch {
+	case opts.SkipBackup:
+		r.linef("Skipped (--skip-backup).")
+		return
+	case env.Launcher == "":
+		r.linef("Skipped: the backup launcher whatsapp-mcp-backup was not found next to %s. "+
+			"Install whatsapp-mcp with Homebrew, or with make install from a clone, to get it.", env.Bin)
+		return
+	}
+	launcher, installed, err := pkgsetup.InstallBackupAgent(opts.StateDir, env.Launcher, env.Home, env.Launchctl)
+	if err != nil {
+		r.fail("Backup job", err)
+		return
+	}
+	if installed {
+		r.linef("Installed the backup launcher at %s and started the hourly job.", launcher)
+		r.grants = append(r.grants, "Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > "+
+			"Full Disk Access, click +, press Command-Shift-G, paste "+launcher+" and choose Open, then make sure its switch is on. "+
+			"Until you do, every hourly backup fails.")
+		return
+	}
+	r.linef("Kept the existing backup launcher at %s, so the Full Disk Access grant it holds still applies, and reloaded the hourly job.",
+		launcher)
+	r.linef("If %s says the launcher's target was not found (for example after moving from make install to Homebrew), "+
+		"delete %s, run setup again, and give the new launcher Full Disk Access.", filepath.Join(opts.StateDir, "backup.log"), launcher)
+}
+
+// grant is the step giving who (named as item in the settings list) each permission in perms.
+func grant(who, item string, perms ...string) string {
+	step := fmt.Sprintf("Give %s %s: in System Settings > Privacy & Security > %s, add %s with + (or switch it on if it "+
+		"is already listed)", who, strings.Join(perms, " and "), perms[0], item)
+	if len(perms) > 1 {
+		step += ", then do the same in Privacy & Security > " + perms[1]
+	}
+	return step + "."
+}
+
+const troubleshooting = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
+
+func nextSteps(r *report) {
+	steps := append(dedupe(r.grants), dedupe(r.restarts)...)
+	if len(steps) == 0 && r.failed > 0 {
+		return
+	}
+	r.heading("What to do next")
+	if len(steps) == 0 {
+		r.linef("Nothing. Setup made no changes that need a restart or a new permission.")
+		return
+	}
+	for i, s := range steps {
+		r.linef("%d. %s", i+1, s)
+	}
+	r.linef("If something still does not work, see %s", troubleshooting)
+}
+
+func dedupe(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}

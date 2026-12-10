@@ -11,6 +11,7 @@ import (
 
 	_ "github.com/swade1987/whatsapp-mcp/pkg/commands/backup"
 	_ "github.com/swade1987/whatsapp-mcp/pkg/commands/serve"
+	_ "github.com/swade1987/whatsapp-mcp/pkg/commands/setup"
 )
 
 func initializeLogger() *zap.Logger {
