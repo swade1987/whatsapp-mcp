@@ -4,7 +4,6 @@ go 1.27.5
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
-	github.com/rancher/wrangler v1.1.2
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli/v2 v2.27.7
 	go.uber.org/zap v1.28.0
