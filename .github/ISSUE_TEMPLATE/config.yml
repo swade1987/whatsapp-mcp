@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md
+    about: Report vulnerabilities privately, never in a public issue. The security policy explains how and what is in scope.
+  - name: Documentation
+    url: https://github.com/swade1987/whatsapp-mcp/tree/main/docs
+    about: Installation, configuration, troubleshooting, the FAQ and known limitations.

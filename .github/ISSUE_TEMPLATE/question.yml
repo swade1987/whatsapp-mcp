@@ -1,0 +1,46 @@
+name: Question
+description: Ask how to use or set up whatsapp-mcp.
+title: "question: "
+labels:
+  - question
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [troubleshooting guide](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md) explains permission errors and what each draft refusal means, and may answer your question faster. Issues are public, so do not include real message text, contact names, chat names or phone numbers.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read [the limitations](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/limitations.md) and the [FAQ](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/faq.md), and this is not already covered there.
+          required: true
+        - label: I searched the existing issues and this has not been asked.
+          required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What you want to know, and what you have tried so far.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: whatsapp-mcp version
+      description: The output of `whatsapp-mcp --version`, if you have it installed.
+    validations:
+      required: false
+  - type: dropdown
+    id: mcp-client
+    attributes:
+      label: MCP client
+      options:
+        - Claude Code
+        - Claude Desktop
+        - Cursor
+        - Other
+        - Not relevant
+    validations:
+      required: false
