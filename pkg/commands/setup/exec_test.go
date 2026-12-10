@@ -3,11 +3,15 @@ package setup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
 )
 
 func script(t *testing.T, body string) string {
@@ -21,7 +25,7 @@ func TestExecRunnerPassesArgsWithoutAShell(t *testing.T) {
 	dir := t.TempDir()
 	cmd := script(t, `pwd; for a in "$@"; do echo "[$a]"; done`)
 
-	stdout, _, err := execRunner(context.Background())(dir, cmd, "two words", "$(echo injected)", "a;b")
+	stdout, _, err := execRunner()(dir, cmd, "two words", "$(echo injected)", "a;b")
 	require.NoError(t, err)
 	require.Equal(t, dir+"\n[two words]\n[$(echo injected)]\n[a;b]\n", string(stdout))
 }
@@ -29,7 +33,7 @@ func TestExecRunnerPassesArgsWithoutAShell(t *testing.T) {
 func TestExecRunnerReturnsStderr(t *testing.T) {
 	cmd := script(t, `echo out; echo "config is locked" >&2; exit 2`)
 
-	stdout, stderr, err := execRunner(context.Background())(t.TempDir(), cmd)
+	stdout, stderr, err := execRunner()(t.TempDir(), cmd)
 	require.Error(t, err)
 	require.Equal(t, "out\n", string(stdout))
 	require.Equal(t, "config is locked\n", string(stderr))
@@ -38,10 +42,10 @@ func TestExecRunnerReturnsStderr(t *testing.T) {
 func TestCommandFuncIncludesOutputInErrors(t *testing.T) {
 	cmd := script(t, `echo "Bootstrap failed: 5: Input/output error" >&2; exit 5`)
 
-	err := commandFunc(context.Background(), cmd)("bootstrap", "gui/501", "/x.plist")
+	err := commandFunc(cmd)("bootstrap", "gui/501", "/x.plist")
 	require.ErrorContains(t, err, "Bootstrap failed: 5: Input/output error")
 	require.ErrorContains(t, err, "exit status 5")
-	require.NoError(t, commandFunc(context.Background(), script(t, "exit 0"))("bootout"))
+	require.NoError(t, commandFunc(script(t, "exit 0"))("bootout"))
 }
 
 func TestBinPathKeepsTheSymlinkTheUserRuns(t *testing.T) {
@@ -104,4 +108,31 @@ func TestLauncherSource(t *testing.T) {
 	beside := filepath.Join(dir, "bin", "whatsapp-mcp-backup")
 	require.NoError(t, os.WriteFile(beside, nil, 0o600))
 	require.Equal(t, beside, launcherSource(link), "make install: beside the binary the user runs")
+}
+
+func TestExitErrorOnInterrupt(t *testing.T) {
+	var exit cli.ExitCoder
+	require.ErrorAs(t, exitError(fmt.Errorf("model: %w", context.Canceled)), &exit)
+	require.Equal(t, 130, exit.ExitCode(), "the shell convention for a command stopped by Ctrl-C")
+	require.Empty(t, exit.Error(), "setup has already said it stopped")
+
+	require.ErrorAs(t, exitError(errors.New("2 steps failed")), &exit)
+	require.Equal(t, 1, exit.ExitCode())
+	require.Equal(t, "whatsapp-mcp setup: 2 steps failed", exit.Error())
+	require.NoError(t, exitError(nil))
+}
+
+// A Ctrl-C in the terminal signals the whole foreground process group. Commands setup runs must be in
+// their own group, or the signal would kill a `claude mcp add` between its remove and its add.
+func TestCommandsRunOutsideTheTerminalsProcessGroup(t *testing.T) {
+	cmd := script(t, `ps -o pgid= -p $$`)
+	own := fmt.Sprint(syscall.Getpgrp())
+
+	stdout, _, err := execRunner()(t.TempDir(), cmd)
+	require.NoError(t, err)
+	require.NotEqual(t, own, strings.TrimSpace(string(stdout)))
+
+	out := filepath.Join(t.TempDir(), "pgid")
+	require.NoError(t, commandFunc(script(t, `ps -o pgid= -p $$ > "$1"`))(out))
+	require.NotEqual(t, own, strings.TrimSpace(readFile(t, out)))
 }

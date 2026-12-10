@@ -104,7 +104,12 @@ func Run(ctx context.Context, env *Env, opts Options) error {
 	if opts.SkipClients {
 		r.linef("Skipped (--skip-clients).")
 	} else {
-		clientsStep(env, opts.Clients, r)
+		if err := clientsStep(ctx, env, opts.Clients, r); err != nil {
+			return err
+		}
+	}
+	if stopped(ctx, r) {
+		return ctx.Err()
 	}
 	r.heading("Hourly backup")
 	backupStep(env, opts, r)
@@ -154,10 +159,25 @@ func modelStep(ctx context.Context, env *Env, opts Options, r *report) error {
 	return nil
 }
 
-func clientsStep(env *Env, chosen []string, r *report) {
+// stopped reports whether ctx was canceled (Ctrl-C), saying so to the user. Setup checks it between
+// steps rather than canceling a step part-way: a client's remove-then-add, or the backup job's
+// install or rollback, would leave things half-done if cut short.
+func stopped(ctx context.Context, r *report) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	r.linef("Stopped.")
+	return true
+}
+
+// clientsStep registers each client in turn. It returns an error only when ctx was canceled.
+func clientsStep(ctx context.Context, env *Env, chosen []string, r *report) error {
 	r.linef("Each client is set to run: %s serve", env.Bin)
 	explicit := len(chosen) > 0
 	for _, id := range allClients {
+		if stopped(ctx, r) {
+			return ctx.Err()
+		}
 		c := clients[id]
 		if explicit && !slices.Contains(chosen, id) {
 			continue
@@ -190,6 +210,7 @@ func clientsStep(env *Env, chosen []string, r *report) {
 			}
 		}
 	}
+	return nil
 }
 
 const (
@@ -217,7 +238,7 @@ func terminalGrant(env *Env) string {
 func missing(env *Env, id string) string {
 	switch id {
 	case ClaudeCode:
-		if _, err := env.LookPath("claude"); err != nil {
+		if _, err := claudeLookPath(env)("claude"); err != nil {
 			return "the claude command is not on your PATH. Install Claude Code, then run setup again"
 		}
 	case ClaudeDesktop:
@@ -248,13 +269,33 @@ func appInstalled(env *Env, app string) bool {
 func register(env *Env, id string) (pkgsetup.Outcome, string, error) {
 	switch id {
 	case ClaudeCode:
-		o, err := pkgsetup.RegisterClaudeCode(env.Run, env.LookPath, env.Home, env.Bin)
+		o, err := pkgsetup.RegisterClaudeCode(env.Run, claudeLookPath(env), env.Home, env.Bin)
 		return o, "", err
 	case ClaudeDesktop:
 		return pkgsetup.RegisterJSONClient(
 			filepath.Join(env.Home, "Library", "Application Support", "Claude", "claude_desktop_config.json"), env.Bin)
 	default:
 		return pkgsetup.RegisterJSONClient(filepath.Join(env.Home, ".cursor", "mcp.json"), env.Bin)
+	}
+}
+
+// claudeLookPath finds claude on PATH, or else where Claude Code's own installers put it, which is
+// not always on the PATH of a new shell.
+func claudeLookPath(env *Env) func(string) (string, error) {
+	return func(name string) (string, error) {
+		path, err := env.LookPath(name)
+		if err == nil || name != "claude" {
+			return path, err
+		}
+		for _, p := range []string{
+			filepath.Join(env.Home, ".claude", "local", "claude"),
+			filepath.Join(env.Home, ".local", "bin", "claude"),
+		} {
+			if info, statErr := os.Stat(p); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+				return p, nil
+			}
+		}
+		return "", err
 	}
 }
 
@@ -282,8 +323,25 @@ func backupStep(env *Env, opts Options, r *report) {
 	}
 	r.linef("Kept the existing backup launcher at %s, so the Full Disk Access grant it holds still applies, and reloaded the hourly job.",
 		launcher)
-	r.linef("If %s says the launcher's target was not found (for example after moving from make install to Homebrew), "+
-		"delete %s, run setup again, and give the new launcher Full Disk Access.", filepath.Join(opts.StateDir, "backup.log"), launcher)
+	if msg := launcherFailure(filepath.Join(opts.StateDir, "backup.log")); msg != "" {
+		r.linef("But its last run failed: %s", msg)
+		r.grants = append(r.grants, "Replace the backup launcher, which cannot find whatsapp-mcp (for example after moving "+
+			"from make install to Homebrew): delete "+launcher+", run setup again, and give the new launcher Full Disk Access.")
+	}
+}
+
+// launcherFailure returns the launcher's own error if it is the last line of the backup log, which
+// means the latest run could not start whatsapp-mcp at all, or "" otherwise.
+func launcherFailure(logPath string) string {
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if last := lines[len(lines)-1]; strings.HasPrefix(last, "whatsapp-mcp-backup: target") {
+		return strings.TrimPrefix(last, "whatsapp-mcp-backup: ")
+	}
+	return ""
 }
 
 // grant is the step giving who (named as item in the settings list) each permission in perms.
@@ -305,13 +363,13 @@ func nextSteps(r *report) {
 	}
 	r.heading("What to do next")
 	if len(steps) == 0 {
-		r.linef("Nothing. Setup made no changes that need a restart or a new permission.")
-		return
+		r.linef("Nothing new: setup made no changes that need a restart or a new permission.")
 	}
 	for i, s := range steps {
 		r.linef("%d. %s", i+1, s)
 	}
-	r.linef("If something still does not work, see %s", troubleshooting)
+	r.linef("Setup cannot see what macOS has granted Claude or Cursor. If one of them cannot read WhatsApp or place "+
+		"drafts, check that it has Full Disk Access and Accessibility: %s", troubleshooting)
 }
 
 func dedupe(in []string) []string {

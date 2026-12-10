@@ -224,6 +224,8 @@ func TestRunSecondRunChangesNothing(t *testing.T) {
 	require.Contains(t, out, "Kept the existing backup launcher")
 	require.NotContains(t, out, "Quit", "nothing changed, so no client needs restarting")
 	require.NotContains(t, out, "Give ", "no new grants are needed")
+	require.Contains(t, out, "Full Disk Access and Accessibility", "setup cannot see the apps' grants, so it says what to check")
+	require.Contains(t, out, "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md")
 }
 
 func TestRunSkips(t *testing.T) {
@@ -333,7 +335,7 @@ func TestRunNextStepsForTerminalWithoutPermissions(t *testing.T) {
 	require.NoError(t, f.run())
 	out := f.out.String()
 	require.Contains(t, out, "Give your terminal app Full Disk Access:")
-	require.NotContains(t, out, "Full Disk Access and Accessibility", "this terminal already has Accessibility")
+	require.NotContains(t, out, "Give your terminal app Full Disk Access and Accessibility", "this terminal already has Accessibility")
 	require.Contains(t, out, "quit and reopen the terminal")
 }
 
@@ -353,12 +355,20 @@ func TestRunExplainsKeptLauncher(t *testing.T) {
 	f.opts.SkipModel, f.opts.SkipClients = true, true
 	require.NoError(t, os.MkdirAll(f.opts.StateDir, 0o700))
 	require.NoError(t, os.WriteFile(f.launcherPath(), []byte("granted"), 0o600))
+	log := filepath.Join(f.opts.StateDir, "backup.log")
+	require.NoError(t, os.WriteFile(log, []byte(`{"msg":"backup complete"}`+"\n"), 0o600))
 
 	require.NoError(t, f.run())
 	out := f.out.String()
-	require.Equal(t, "granted", readFile(t, f.launcherPath()))
 	require.Contains(t, out, "Kept the existing backup launcher")
-	require.Contains(t, out, "not found")
+	require.NotContains(t, out, "delete", "the launcher works, so there is nothing to replace")
+
+	require.NoError(t, os.WriteFile(log, []byte(`{"msg":"backup complete"}`+"\n"+
+		"whatsapp-mcp-backup: target /Users/someone/go/bin/whatsapp-mcp not found. Put whatsapp-mcp back at that path, or ...\n"), 0o600))
+	require.NoError(t, f.run())
+	out = f.out.String()
+	require.Equal(t, "granted", readFile(t, f.launcherPath()))
+	require.Contains(t, out, "/Users/someone/go/bin/whatsapp-mcp")
 	require.Contains(t, out, "delete "+f.launcherPath())
 	require.NotContains(t, out, "make backup-agent")
 	require.NotContains(t, out, "Give the backup launcher Full Disk Access", "the kept launcher keeps its grant")
@@ -379,4 +389,87 @@ func readFile(t *testing.T, path string) string {
 	b, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return string(b)
+}
+
+func TestRunStopsBetweenClientsWhenCanceled(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel = true
+	f.install("Cursor.app")
+	f.claude.added = "/old/whatsapp-mcp" // a stale entry: setup removes it and adds it again
+	ctx, cancel := context.WithCancel(context.Background())
+	run := f.env.Run
+	f.env.Run = func(dir, name string, args ...string) ([]byte, []byte, error) {
+		if len(args) > 1 && args[1] == "remove" {
+			cancel() // Ctrl-C between the remove and the add
+		}
+		return run(dir, name, args...)
+	}
+
+	err := Run(ctx, &f.env, f.opts)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, testBin, f.claude.added, "the remove-then-add in progress completes, so Claude Code keeps an entry")
+	require.Contains(t, f.out.String(), "Stopped.")
+	require.NoFileExists(t, filepath.Join(f.env.Home, ".cursor", "mcp.json"), "no later client is touched")
+	require.Empty(t, f.launchd, "the backup step does not run")
+}
+
+func TestRunStopsBeforeBackupWhenCanceled(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel = true
+	ctx, cancel := context.WithCancel(context.Background())
+	run := f.env.Run
+	f.env.Run = func(dir, name string, args ...string) ([]byte, []byte, error) {
+		cancel()
+		return run(dir, name, args...)
+	}
+
+	require.ErrorIs(t, Run(ctx, &f.env, f.opts), context.Canceled)
+	require.Empty(t, f.launchd)
+	require.NoFileExists(t, f.launcherPath())
+}
+
+func TestRunFailedClientDoesNotStopLaterOnes(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipBackup = true, true
+	f.opts.Clients = []string{ClaudeDesktop, Cursor}
+	require.NoError(t, os.MkdirAll(filepath.Dir(f.desktopConfig()), 0o700))
+	require.NoError(t, os.WriteFile(f.desktopConfig(), []byte(`{"mcpServers": [}`), 0o600))
+
+	require.ErrorContains(t, f.run(), "1 step failed")
+	require.Contains(t, f.out.String(), "Claude Desktop: failed")
+	require.Contains(t, readFile(t, filepath.Join(f.env.Home, ".cursor", "mcp.json")), testBin)
+}
+
+func TestRunNextStepsForTerminalWithoutAccessibility(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipBackup = true, true
+	f.opts.Clients = []string{ClaudeCode}
+	f.env.Trusted = func() bool { return false }
+
+	require.NoError(t, f.run())
+	out := f.out.String()
+	require.Contains(t, out, "Give your terminal app Accessibility:")
+	require.Contains(t, out, "Privacy & Security > Accessibility")
+}
+
+func TestRunFindsClaudeOutsidePath(t *testing.T) {
+	for _, rel := range []string{".claude/local/claude", ".local/bin/claude"} {
+		t.Run(rel, func(t *testing.T) {
+			f := newFixture(t)
+			f.opts.SkipModel, f.opts.SkipBackup = true, true
+			f.env.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+			claude := filepath.Join(f.env.Home, rel)
+			require.NoError(t, os.MkdirAll(filepath.Dir(claude), 0o700))
+			require.NoError(t, os.WriteFile(claude, nil, 0o700)) //nolint:gosec // a stand-in executable
+			var ran []string
+			f.env.Run = func(_, name string, args ...string) ([]byte, []byte, error) {
+				ran = append(ran, name)
+				return nil, []byte(`No MCP server named "whatsapp".`), errors.New("exit status 1")
+			}
+
+			_ = f.run()
+			require.NotContains(t, f.out.String(), "not on your PATH")
+			require.Contains(t, ran, claude)
+		})
+	}
 }

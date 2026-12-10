@@ -10,27 +10,32 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
 )
 
 // execRunner runs commands directly, never through a shell, with no input, and returns what they
-// wrote to standard output and standard error separately so errors can quote stderr.
-func execRunner(ctx context.Context) pkgsetup.Runner {
+// wrote to standard output and standard error separately so errors can quote stderr. Commands are not
+// canceled by Ctrl-C: setup stops between steps instead, so a remove-then-add is never cut in half.
+func execRunner() pkgsetup.Runner {
 	return func(dir, name string, args ...string) (stdout, stderr []byte, err error) {
 		var out, errOut bytes.Buffer
-		cmd := exec.CommandContext(ctx, name, args...)
+		cmd := exec.CommandContext(context.Background(), name, args...)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
+		cmd.SysProcAttr = ownProcessGroup()
 		err = cmd.Run()
 		return out.Bytes(), errOut.Bytes(), err
 	}
 }
 
 // commandFunc returns a function that runs the program at path with args, without a shell. A failure's
-// error includes everything the program printed.
-func commandFunc(ctx context.Context, path string) func(args ...string) error {
+// error includes everything the program printed. Like execRunner, it is not canceled by Ctrl-C.
+func commandFunc(path string) func(args ...string) error {
 	return func(args ...string) error {
-		out, err := exec.CommandContext(ctx, path, args...).CombinedOutput()
+		cmd := exec.CommandContext(context.Background(), path, args...)
+		cmd.SysProcAttr = ownProcessGroup()
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			if msg := strings.TrimSpace(string(out)); msg != "" {
 				return fmt.Errorf("%s %s: %s: %w", filepath.Base(path), strings.Join(args, " "), msg, err)
@@ -40,6 +45,10 @@ func commandFunc(ctx context.Context, path string) func(args ...string) error {
 		return nil
 	}
 }
+
+// ownProcessGroup starts a command in a process group of its own. Ctrl-C in a terminal signals the
+// whole foreground group, so without this it would kill claude or launchctl part-way through a step.
+func ownProcessGroup() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
 // binPath is the absolute path MCP clients should run: the one the user ran (arg0, found on PATH if
 // it has no slash). Symlinks are not resolved, because Homebrew's bin/whatsapp-mcp links into a

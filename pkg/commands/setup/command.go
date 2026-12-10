@@ -1,6 +1,8 @@
 package setup
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -17,7 +19,8 @@ import (
 )
 
 // Execute is the CLI action. Ctrl-C cancels the context, which stops a download and removes its
-// partial file. Errors are printed plainly rather than as a log line.
+// partial file, or stops setup before its next client or step. Errors are printed plainly rather than
+// as a log line.
 func Execute(c *cli.Context) error {
 	ctx, stop := signal.NotifyContext(c.Context, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -37,24 +40,33 @@ func Execute(c *cli.Context) error {
 		Euid:            os.Geteuid(),
 		AppDirs:         []string{"/Applications", filepath.Join(home, "Applications")},
 		LookPath:        exec.LookPath,
-		Run:             execRunner(ctx),
-		Launchctl:       commandFunc(ctx, "/bin/launchctl"),
+		Run:             execRunner(),
+		Launchctl:       commandFunc("/bin/launchctl"),
 		ModelURL:        pkgsetup.ModelURL,
 		GetModel:        pkgsetup.GetModel,
 		CanReadWhatsApp: hasFullDiskAccess(store.DefaultContainerDir()),
 		Trusted:         ax.Trusted,
 	}
-	err = Run(ctx, env, Options{
+	return exitError(Run(ctx, env, Options{
 		Clients:     c.StringSlice("client"),
 		SkipModel:   c.Bool("skip-model"),
 		SkipClients: c.Bool("skip-clients"),
 		SkipBackup:  c.Bool("skip-backup"),
 		StateDir:    c.String("state-dir"),
-	})
-	if err != nil {
+	}))
+}
+
+// exitError turns Run's error into the command's exit: status 130 and no further message after
+// Ctrl-C, since setup has already printed "Stopped.", and status 1 with the error otherwise.
+func exitError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.Canceled):
+		return cli.Exit("", 130)
+	default:
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
 	}
-	return nil
 }
 
 func init() {
