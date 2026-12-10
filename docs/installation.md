@@ -76,7 +76,7 @@ Make sure WhatsApp is open, then ask your assistant:
 List my most recent WhatsApp chats.
 ```
 
-It should call the `list_chats` tool and show your chats. If your client asks whether to allow the tool, allow it.
+It should call the `list_chats` tool and show your chats. If your client asks whether to allow the tool, allow it. Once it does, [use-cases.md](use-cases.md) has prompts to try next, from catching up on a chat to drafting a reply.
 
 If it does not work:
 

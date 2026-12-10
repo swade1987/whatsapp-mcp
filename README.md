@@ -32,6 +32,8 @@ whatsapp-mcp setup
 
 Setup downloads the speech recognition model (about 1.6 GB), registers whatsapp-mcp with the MCP clients it finds, and installs an hourly backup of your chats. It ends with a list of what is left for you to do. Follow every step on it: grant Full Disk Access and Accessibility to the app that runs your MCP client, give the backup launcher Full Disk Access, and restart the app.
 
+Then ask your assistant about your chats, for example "What has Sam said in WhatsApp today?". For more prompts, from reading voice notes to drafting a reply, read the [example prompts](docs/use-cases.md).
+
 If you want to know more about installing, read the [installation guide](docs/installation.md).
 
 Safety
@@ -47,6 +49,7 @@ Documentation
 -------------
 
 - If you want to know more about installing, upgrading or uninstalling, read the [installation guide](docs/installation.md).
+- If you want to know more about what to ask your assistant, read the [example prompts](docs/use-cases.md).
 - If you want to know more about connecting MCP clients and the macOS permissions, read the [configuration guide](docs/configuration.md).
 - If you want to know more about what whatsapp-mcp will and will not do, read the [safety model](docs/safety.md).
 - If you want to know more about how the pieces fit together, read the [architecture overview](docs/architecture.md).
