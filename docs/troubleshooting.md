@@ -12,6 +12,24 @@ Where errors appear
 - **Startup errors** stop `whatsapp-mcp serve` before your client can use it. The client then reports that the server failed to start or disconnected, and the reason is in the client's MCP server log as a JSON line with `"msg":"application error"`. Where that log lives depends on the client; see [configuration.md](configuration.md).
 - **Backup errors** go to `~/Library/Application Support/whatsapp-mcp/backup.log` and to the `backup_runs` table in the backup. See [backup.md](backup.md#checking-it-is-working).
 
+Installing
+----------
+
+### `go: go.mod requires go >= <version> (running go <older version>; GOTOOLCHAIN=local)`
+
+This message comes from Go while `brew install` builds whatsapp-mcp, so it is not quoted from whatsapp-mcp's code.
+
+**What it means:** Homebrew builds whatsapp-mcp from source with its own Go, and that Go is older than the version whatsapp-mcp's `go.mod` requires. `GOTOOLCHAIN=local` means the build uses that Go as it is and does not download a newer one. This happens when Homebrew has not updated itself since the newer Go arrived, for example because its automatic update is turned off with `HOMEBREW_NO_AUTO_UPDATE`.
+
+**Fix:** update Homebrew, then install again:
+
+```console
+brew update
+brew install swade1987/tap/whatsapp-mcp
+```
+
+Or turn Homebrew's automatic update back on (unset `HOMEBREW_NO_AUTO_UPDATE`) and install again.
+
 Permissions
 -----------
 
