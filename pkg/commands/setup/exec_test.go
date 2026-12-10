@@ -1,0 +1,138 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
+)
+
+func script(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "cmd.sh")
+	require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700)) //nolint:gosec // the script must be executable
+	return p
+}
+
+func TestExecRunnerPassesArgsWithoutAShell(t *testing.T) {
+	dir := t.TempDir()
+	cmd := script(t, `pwd; for a in "$@"; do echo "[$a]"; done`)
+
+	stdout, _, err := execRunner()(dir, cmd, "two words", "$(echo injected)", "a;b")
+	require.NoError(t, err)
+	require.Equal(t, dir+"\n[two words]\n[$(echo injected)]\n[a;b]\n", string(stdout))
+}
+
+func TestExecRunnerReturnsStderr(t *testing.T) {
+	cmd := script(t, `echo out; echo "config is locked" >&2; exit 2`)
+
+	stdout, stderr, err := execRunner()(t.TempDir(), cmd)
+	require.Error(t, err)
+	require.Equal(t, "out\n", string(stdout))
+	require.Equal(t, "config is locked\n", string(stderr))
+}
+
+func TestCommandFuncIncludesOutputInErrors(t *testing.T) {
+	cmd := script(t, `echo "Bootstrap failed: 5: Input/output error" >&2; exit 5`)
+
+	err := commandFunc(cmd)("bootstrap", "gui/501", "/x.plist")
+	require.ErrorContains(t, err, "Bootstrap failed: 5: Input/output error")
+	require.ErrorContains(t, err, "exit status 5")
+	require.NoError(t, commandFunc(script(t, "exit 0"))("bootout"))
+}
+
+func TestBinPathKeepsTheSymlinkTheUserRuns(t *testing.T) {
+	dir := t.TempDir()
+	cellar := filepath.Join(dir, "Cellar", "whatsapp-mcp", "1.0.0", "bin", "whatsapp-mcp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cellar), 0o755))
+	require.NoError(t, os.WriteFile(cellar, nil, 0o600))
+	link := filepath.Join(dir, "bin", "whatsapp-mcp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	require.NoError(t, os.Symlink(cellar, link))
+	onPath := func(string) (string, error) { return link, nil }
+
+	got, err := binPath("whatsapp-mcp", onPath)
+	require.NoError(t, err)
+	require.Equal(t, link, got, "run by name: the PATH entry, not the Cellar file it links to")
+
+	got, err = binPath(link, onPath)
+	require.NoError(t, err)
+	require.Equal(t, link, got)
+}
+
+func TestBinPathMapsCellarToTheLinkedPath(t *testing.T) {
+	got, err := binPath("/opt/homebrew/Cellar/whatsapp-mcp/1.0.0/bin/whatsapp-mcp", nil)
+	require.NoError(t, err)
+	require.Equal(t, "/opt/homebrew/bin/whatsapp-mcp", got, "the Cellar path changes on every upgrade")
+}
+
+func TestBinPathMakesRelativePathsAbsolute(t *testing.T) {
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+
+	got, err := binPath("./whatsapp-mcp", nil)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(wd, "whatsapp-mcp"), got)
+}
+
+func TestBinPathNotFound(t *testing.T) {
+	_, err := binPath("whatsapp-mcp", func(string) (string, error) { return "", errors.New("not found") })
+	require.ErrorContains(t, err, "whatsapp-mcp")
+}
+
+func TestLauncherSource(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir()) // macOS's temp dir is itself behind a symlink
+	require.NoError(t, err)
+	keg := filepath.Join(dir, "Cellar", "whatsapp-mcp", "1.0.0")
+	resolved := filepath.Join(keg, "bin", "whatsapp-mcp")
+	link := filepath.Join(dir, "bin", "whatsapp-mcp")
+	for _, d := range []string{filepath.Dir(resolved), filepath.Dir(link), filepath.Join(keg, "libexec")} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+	require.NoError(t, os.WriteFile(resolved, nil, 0o600))
+	require.NoError(t, os.Symlink(resolved, link))
+
+	require.Empty(t, launcherSource(link), "no launcher anywhere")
+
+	libexec := filepath.Join(keg, "libexec", "whatsapp-mcp-backup")
+	require.NoError(t, os.WriteFile(libexec, nil, 0o600))
+	require.Equal(t, libexec, launcherSource(link), "Homebrew: the keg's libexec, found through the symlink")
+
+	beside := filepath.Join(dir, "bin", "whatsapp-mcp-backup")
+	require.NoError(t, os.WriteFile(beside, nil, 0o600))
+	require.Equal(t, beside, launcherSource(link), "make install: beside the binary the user runs")
+}
+
+func TestExitErrorOnInterrupt(t *testing.T) {
+	var exit cli.ExitCoder
+	require.ErrorAs(t, exitError(fmt.Errorf("model: %w", context.Canceled)), &exit)
+	require.Equal(t, 130, exit.ExitCode(), "the shell convention for a command stopped by Ctrl-C")
+	require.Empty(t, exit.Error(), "setup has already said it stopped")
+
+	require.ErrorAs(t, exitError(errors.New("2 steps failed")), &exit)
+	require.Equal(t, 1, exit.ExitCode())
+	require.Equal(t, "whatsapp-mcp setup: 2 steps failed", exit.Error())
+	require.NoError(t, exitError(nil))
+}
+
+// A Ctrl-C in the terminal signals the whole foreground process group. Commands setup runs must be in
+// their own group, or the signal would kill a `claude mcp add` between its remove and its add.
+func TestCommandsRunOutsideTheTerminalsProcessGroup(t *testing.T) {
+	cmd := script(t, `ps -o pgid= -p $$`)
+	own := fmt.Sprint(syscall.Getpgrp())
+
+	stdout, _, err := execRunner()(t.TempDir(), cmd)
+	require.NoError(t, err)
+	require.NotEqual(t, own, strings.TrimSpace(string(stdout)))
+
+	out := filepath.Join(t.TempDir(), "pgid")
+	require.NoError(t, commandFunc(script(t, `ps -o pgid= -p $$ > "$1"`))(out))
+	require.NotEqual(t, own, strings.TrimSpace(readFile(t, out)))
+}

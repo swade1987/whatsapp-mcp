@@ -16,7 +16,8 @@ import (
 type backupFixture struct {
 	home, state, src string
 	calls            [][]string
-	errs             map[string][]error // per launchctl subcommand, one per call; missing means success
+	errs             map[string][]error         // per launchctl subcommand, one per call; missing means success
+	wrap             func(args ...string) error // if set, install calls this instead of launchctl
 }
 
 func newBackupFixture(t *testing.T) *backupFixture {
@@ -40,9 +41,14 @@ func (f *backupFixture) launchctl(args ...string) error {
 	return queue[0]
 }
 
+const bootout = "bootout"
+
 func init() { bootstrapRetryDelay = 0 }
 
 func (f *backupFixture) install() (launcher string, installed bool, err error) {
+	if f.wrap != nil {
+		return InstallBackupAgent(f.state, f.src, f.home, f.wrap)
+	}
 	return InstallBackupAgent(f.state, f.src, f.home, f.launchctl)
 }
 
@@ -208,10 +214,21 @@ func TestInstallBackupAgentKeepsAccessSignalAfterFailedBootstrap(t *testing.T) {
 	f := newBackupFixture(t)
 	fail := errors.New("Bootstrap failed: 5: Input/output error")
 	f.errs["bootstrap"] = []error{fail, fail}
+	var launcherAtBootout []bool // whether the launcher still existed at each bootout
+	launchctl := f.launchctl
+	f.wrap = func(args ...string) error {
+		if args[0] == bootout {
+			_, err := os.Stat(filepath.Join(f.state, "whatsapp-mcp-backup"))
+			launcherAtBootout = append(launcherAtBootout, err == nil)
+		}
+		return launchctl(args...)
+	}
 
 	_, installed, err := f.install()
 	require.ErrorContains(t, err, "Input/output error")
 	require.ErrorContains(t, err, "run setup again")
+	require.Equal(t, []bool{true, true}, launcherAtBootout, "the rollback unloads the job before deleting its files")
+	f.wrap = nil
 	require.False(t, installed)
 	require.NoFileExists(t, filepath.Join(f.state, "whatsapp-mcp-backup"), "a launcher that never ran is removed")
 	require.NoFileExists(t, f.plistPath())
