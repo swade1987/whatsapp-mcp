@@ -115,8 +115,10 @@ jobs:
           distribution: goreleaser
           version: v2.20.6
           args: release --snapshot --clean --skip=sign,publish
-      # The binaries must run on the macOS version .goreleaser.yml targets, not only on the runner's.
-      - name: Check the minimum macOS version
+      # The binaries must run on the macOS version .goreleaser.yml targets, not only on the runner's,
+      # and each must be built for the architecture its directory (and so its archive) is named for:
+      # with cgo, a wrong compiler flag can build an arm64 binary into the amd64 archive.
+      - name: Check the minimum macOS version and architecture
         run: |
           set -eu
           found=0
@@ -126,6 +128,19 @@ jobs:
             echo "$bin: minimum macOS $minos"
             if [ "$minos" != "13.0" ]; then
               echo "::error file=.goreleaser.yml::$bin has minimum macOS $minos, want 13.0 (MACOSX_DEPLOYMENT_TARGET)"
+              exit 1
+            fi
+            # The directory is whatsapp-mcp_darwin_<GOARCH>_<variant>; lipo names amd64 x86_64.
+            goarch=$(basename "$(dirname "$bin")" | cut -d_ -f3)
+            case "$goarch" in
+              amd64) want=x86_64 ;;
+              arm64) want=arm64 ;;
+              *) echo "::error::$bin: unexpected architecture $goarch in its directory name"; exit 1 ;;
+            esac
+            archs=$(lipo -archs "$bin")
+            echo "$bin: architecture $archs"
+            if [ "$archs" != "$want" ]; then
+              echo "::error file=.goreleaser.yml::$bin is built for $archs, want $want ($goarch)"
               exit 1
             fi
           done

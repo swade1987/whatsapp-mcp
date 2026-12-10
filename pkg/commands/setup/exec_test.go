@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
 )
@@ -142,17 +144,35 @@ func TestCommandsTimeOut(t *testing.T) {
 	old := commandTimeout
 	commandTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { commandTimeout = old })
-	// The child sleeps in a grandchild that holds stdout open, as a hung claude helper might.
-	hung := script(t, `sleep 30 & wait`)
+	// The child sleeps in a grandchild that holds stdout open, as a hung claude helper might. It
+	// writes the grandchild's PID to the file named by its first argument.
+	hung := script(t, `sleep 30 & echo $! > "$1"; wait`)
 
+	pidFile := filepath.Join(t.TempDir(), "pid")
 	start := time.Now()
-	_, _, err := execRunner()(t.TempDir(), hung)
+	_, _, err := execRunner()(t.TempDir(), hung, pidFile)
 	require.ErrorContains(t, err, "did not finish within 200ms")
 	require.Less(t, time.Since(start), 5*time.Second)
+	requireGone(t, pidFile)
 
+	pidFile = filepath.Join(t.TempDir(), "pid")
 	start = time.Now()
-	require.ErrorContains(t, commandFunc(hung)("bootstrap"), "did not finish within 200ms")
+	require.ErrorContains(t, commandFunc(hung)(pidFile), "did not finish within 200ms")
 	require.Less(t, time.Since(start), 5*time.Second)
+	requireGone(t, pidFile)
+}
+
+// requireGone fails unless the process whose PID is in pidFile has exited: the timeout must kill
+// the command's whole process group, not leave its children running.
+func requireGone(t *testing.T, pidFile string) {
+	t.Helper()
+	pid, err := strconv.Atoi(strings.TrimSpace(readFile(t, pidFile)))
+	require.NoError(t, err)
+	// Orphans are reaped by launchd, so allow a moment before the PID disappears.
+	gone := func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+	if !assert.Eventually(t, gone, 5*time.Second, 50*time.Millisecond, "grandchild %d still running", pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL) // only the sleep this test started
+	}
 }
 
 func TestAnnounceStop(t *testing.T) {

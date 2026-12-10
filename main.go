@@ -59,9 +59,8 @@ func main() {
 		)
 	}
 
-	ctx, stop := common.SignalContext()
-	defer stop()
-	if err := app.RunContext(ctx, os.Args); err != nil {
+	// Each command installs its own Ctrl-C and SIGTERM handling (see common.SignalContext).
+	if err := app.Run(os.Args); err != nil {
 		logger.Fatal("application error",
 			zap.Error(err),
 		)
