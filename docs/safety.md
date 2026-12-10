@@ -25,7 +25,7 @@ whatsapp-mcp changes WhatsApp's state in exactly four ways, all in `pkg/draft`:
 
 It never sends keyboard or mouse events, never uses AppleScript, never makes WhatsApp the active app, and never touches the Send button or the Chat menu's Send item.
 
-Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.go` scan every non-test source file in the repository. For every rule except the forbidden words in the first three items, which are refused even in comments, comments are blanked out first, so commented-out code neither satisfies a rule nor breaks one. The scan fails if it finds:
+Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.go` scan every file in the repository with one of these extensions: `.go`, `.c`, `.h`, `.m`, `.mm`, `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp`, `.hxx`, `.s`, `.S` and `.sx`. They skip `_test.go` files, the `docs/` directory and directories whose names start with `.`. Files with other extensions are not read, which is why `pkg/draft/ax` may hold only `.go`, `.c` and `.h` files (see below). For every rule except the forbidden words in the first three items, which are refused even in comments, comments are blanked out first, so commented-out code neither satisfies a rule nor breaks one. The scan fails if it finds:
 
 - any synthetic input or scripting call: `CGEventPost`, `CGEventPostToPid`, `CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent`, `keystroke`, `key code`, `osascript`;
 - anything that brings an app forward: `activateWithOptions`, `.activate(`, `NSApplicationActivate`, `AXRaise`, `kAXRaiseAction`;
@@ -35,6 +35,9 @@ Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.g
 - any of the four C functions in the table named in C anywhere but its one definition in `pkg/draft/ax/ax_darwin.c` and its one prototype in `pkg/draft/ax/ax_darwin.h`, so no C code can call them;
 - any of them called from Go other than once, by its own method (the table's last column) declared on `*App` in `pkg/draft/ax/ax.go`. A function, another receiver or another file does not count. The Go side is read with Go's own parser, not a text search;
 - any use in `pkg/draft/ax` of the four methods in the table's last column, whether a call or a method value, so one of them cannot reach another;
+- any file in `pkg/draft/ax` other than a `.go`, `.c` or `.h` file (names starting with `.`, which Go's build ignores, are skipped), so no C++, Objective-C, assembly or prebuilt object file can be compiled in beside the scanned C;
+- in a C, C++, Objective-C or header file, any `#import` or `#include_next`, or any `#include` of something other than a system header (`<...>`) or `"ax_darwin.h"`, so no unscanned file is pulled in;
+- a method named `PressChatRow`, `PressArchived`, `ScrollRowIntoView` or `SetComposerValue` declared anywhere but `pkg/draft/ax/ax.go`, so no wrapper can stand in for one and redirect it. Test fakes may declare them, because `_test.go` files are compiled only into tests;
 - a cgo preamble (the comment above `import "C"`, which cgo compiles as C) holding anything but `#cgo CFLAGS`/`LDFLAGS` lines and `#include` lines naming a system header or `ax_darwin.h`. Comments are blanked before the C rules run, so this keeps C out of the one comment that is code;
 - token pasting (`##`), a `#define` that names `AXUIElement`, a `#define` or `#undef` of an SDK `kAX` constant, or `WA_SCROLL_TO_VISIBLE_ACTION` defined as anything but `CFSTR("AXScrollToVisible")`. The SDK has no constant for that action, so `ax_darwin.c` defines one.
 

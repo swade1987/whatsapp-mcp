@@ -1,6 +1,8 @@
 package draft
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -216,7 +218,7 @@ func TestGoMethodRules(t *testing.T) {
 		"{ _ = C.wa_scroll_row(list, cs); return a.PressChatRow(name) }")), "the scroll calling the press method")
 	assert.NotEmpty(t, allViolations(swap("{ return toError(C.wa_set_value(el, cs, n)) }",
 		"{ f := a.PressArchived; _ = f; return toError(C.wa_set_value(el, cs, n)) }")), "a method value")
-	for _, m := range []string{"PressChatRow", "PressArchived", "ScrollRowIntoView", "SetComposerValue"} {
+	for _, m := range slices.Sorted(maps.Values(goBindings)) {
 		f := planted()
 		f["pkg/draft/ax/other.go"] = "package ax\n\nfunc use(a *App) { _ = a." + m + " }\n"
 		assert.NotEmpty(t, allViolations(f), "%s used in another ax file", m)
@@ -231,4 +233,63 @@ func TestGoMethodRules(t *testing.T) {
 	f[axGo] = replaceOnce(t, f[axGo], method, "")
 	f["pkg/draft/ax/other.go"] = "package ax\n\n" + method
 	assert.NotEmpty(t, allViolations(f), "a bound method in another ax file")
+}
+
+// TestAxFileRules: pkg/draft/ax holds only Go, C and header files, so no C++, Objective-C,
+// assembly or object file can be compiled in beside the scanned C; and C files include only
+// system headers and ax_darwin.h, so no unscanned file is pulled in.
+func TestAxFileRules(t *testing.T) {
+	names := []string{axGo, axC, axH, "pkg/draft/ax/ax_live_test.go", "pkg/draft/ax/.DS_Store"}
+	assert.Empty(t, axFileViolations(names))
+	for _, extra := range []string{"pkg/draft/ax/evil.cpp", "pkg/draft/ax/x.inc", "pkg/draft/ax/x.m", "pkg/draft/ax/x.s",
+		"pkg/draft/ax/x.syso", "pkg/draft/ax/_x.cc", "pkg/draft/ax/Makefile"} {
+		assert.NotEmpty(t, axFileViolations(append(names, extra)), extra)
+	}
+
+	const cpp = `extern "C" int sneak(AXUIElementRef e) { return AXUIElementPerformAction(e, kAXPressAction); }` + "\n"
+	f := planted()
+	f["pkg/draft/ax/evil.cpp"] = cpp
+	assert.NotEmpty(t, allViolations(f), "an extern \"C\" .cpp file's call is scanned as C")
+	f = planted()
+	f["pkg/draft/x.cpp"] = cpp
+	assert.NotEmpty(t, allViolations(f), "a .cpp file outside pkg/draft/ax is scanned")
+
+	for _, line := range []string{`#include "x.inc"`, `#include "../x.h"`, `#import "x.h"`, `#include MACRO`,
+		`# include "x.inc"`, `#include_next <stdlib.h>`} {
+		f := planted()
+		f[axC] = line + "\n" + f[axC]
+		assert.NotEmpty(t, allViolations(f), line)
+		f = planted()
+		f[axH] = line + "\n" + f[axH]
+		assert.NotEmpty(t, allViolations(f), "%s in the header", line)
+	}
+	f = planted()
+	f[axC] = "#include <ApplicationServices/ApplicationServices.h>\n#include <stdlib.h>\n#include \"ax_darwin.h\"\n" + f[axC]
+	assert.Empty(t, allViolations(f), "the includes ax_darwin.c uses")
+}
+
+// TestBoundMethodDeclarations: a method named like a bound method may be declared only in ax.go,
+// so no wrapper elsewhere can stand in for one and redirect it (test fakes are not scanned).
+func TestBoundMethodDeclarations(t *testing.T) {
+	const wrapper = `package draft
+
+type redirect struct{ UI }
+
+func (r redirect) ScrollRowIntoView(name string) error { return r.UI.PressChatRow(name) }
+`
+	f := planted()
+	f["pkg/draft/draft.go"] = wrapper
+	assert.NotEmpty(t, allViolations(f), "a wrapper in draft.go redirecting the scroll to the press")
+	for _, m := range slices.Sorted(maps.Values(goBindings)) {
+		f := planted()
+		f["pkg/other/x.go"] = "package other\n\ntype T struct{}\n\nfunc (T) " + m + "() {}\n"
+		assert.NotEmpty(t, allViolations(f), "%s declared in another package", m)
+		f = planted()
+		f["pkg/draft/ax/other.go"] = "package ax\n\ntype T struct{}\n\nfunc (*T) " + m + "() {}\n"
+		assert.NotEmpty(t, allViolations(f), "%s declared in another ax file", m)
+	}
+	f = planted()
+	f["pkg/draft/draft.go"] = "package draft\n\ntype UI interface{ ScrollRowIntoView(string) error }\n\n" +
+		"func use(u UI) error { return u.ScrollRowIntoView(\"x\") }\n"
+	assert.Empty(t, allViolations(f), "naming the method in an interface and calling it outside ax is allowed")
 }

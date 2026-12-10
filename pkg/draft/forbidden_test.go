@@ -94,11 +94,52 @@ var funcHead = regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z0-9_ \t\*]*?\b(` + ident
 
 // isC reports whether rel is a C, Objective-C or header file.
 func isC(rel string) bool {
-	switch filepath.Ext(rel) {
-	case ".c", ".h", ".m":
-		return true
+	return slices.Contains(cExts, filepath.Ext(rel))
+}
+
+// File extensions: C-family sources and headers; everything the scan reads; and the only kinds of
+// file pkg/draft/ax may hold.
+const goExt = ".go"
+
+var (
+	cExts    = []string{".c", ".h", ".m", ".mm", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"}
+	scanExts = append([]string{goExt, ".s", ".S", ".sx"}, cExts...)
+	axExts   = []string{goExt, ".c", ".h"}
+)
+
+// axFileViolations reports each file in pkg/draft/ax (and below) that is not Go, C or a header.
+// Any other kind (C++, Objective-C, assembly, a prebuilt .syso object) could be compiled into
+// the package unscanned. Names starting with "." are skipped, as go build ignores them.
+func axFileViolations(names []string) []string {
+	var out []string
+	for _, rel := range names {
+		rel = filepath.ToSlash(rel)
+		if !strings.HasPrefix(rel, axDir+"/") || strings.HasPrefix(filepath.Base(rel), ".") {
+			continue
+		}
+		if !slices.Contains(axExts, filepath.Ext(rel)) {
+			out = append(out, rel+": only .go, .c and .h files may be in "+axDir)
+		}
 	}
-	return false
+	return out
+}
+
+// includeDirective matches each preprocessor directive that pulls in another file.
+var (
+	includeDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(include|import|include_next)\b([^\n]*)$`)
+	allowedInclude   = regexp.MustCompile(`^[ \t]+(<[\w/.+-]+>|"ax_darwin\.h")[ \t]*$`)
+)
+
+// includeViolations reports each include other than #include of a system header (<...>) or of
+// ax_darwin.h, so no unscanned file is compiled in.
+func includeViolations(rel, code string) []string {
+	var out []string
+	for _, m := range includeDirective.FindAllStringSubmatch(code, -1) {
+		if m[1] != "include" || !allowedInclude.MatchString(m[2]) {
+			out = append(out, fmt.Sprintf("%s: %q; only #include <...> or \"ax_darwin.h\" is allowed", rel, strings.TrimSpace(m[0])))
+		}
+	}
+	return out
 }
 
 // inAx reports whether rel is in package ax.
@@ -353,6 +394,18 @@ var boundMethods = func() map[string]bool {
 	return m
 }()
 
+// methodDeclViolations reports each method named like a bound method declared outside ax.go, so
+// no wrapper can stand in for one. Test files are not scanned, so test fakes may declare them.
+func methodDeclViolations(rel string, f *ast.File) []string {
+	var out []string
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv != nil && boundMethods[fd.Name.Name] && rel != axGoFile {
+			out = append(out, fmt.Sprintf("%s: declares method %s; only %s may", rel, fd.Name.Name, axGoFile))
+		}
+	}
+	return out
+}
+
 // methodUseViolations reports each use of a bound method (a call or a method value) in pkg/draft/ax.
 func methodUseViolations(rel string, f *ast.File) []string {
 	var out []string
@@ -450,7 +503,7 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
-// sourceFiles returns every non-test .go, .m, .c and .h file under root,
+// sourceFiles returns every non-test Go, C, C++, Objective-C, header and assembly file under root,
 // relative to it. Directories whose name starts with "." (tool state and
 // untracked scratch areas such as spike code) and docs/ are skipped.
 func sourceFiles(t *testing.T, root string) []string {
@@ -467,9 +520,7 @@ func sourceFiles(t *testing.T, root string) []string {
 			}
 			return nil
 		}
-		switch filepath.Ext(path) {
-		case ".go", ".m", ".c", ".h":
-		default:
+		if !slices.Contains(scanExts, filepath.Ext(path)) {
 			return nil
 		}
 		if strings.HasSuffix(path, "_test.go") {
@@ -510,7 +561,7 @@ func violations(rel, text string) []string {
 	if isC(rel) {
 		out = append(out, cViolations(rel, code)...)
 	}
-	if filepath.Ext(rel) == ".go" {
+	if filepath.Ext(rel) == goExt {
 		out = append(out, goViolations(rel, text, code)...)
 	}
 	return out
@@ -520,6 +571,7 @@ func violations(rel, text string) []string {
 func cViolations(rel, code string) []string {
 	out := callSiteViolations(rel, code)
 	out = append(out, cBindingViolations(rel, code)...)
+	out = append(out, includeViolations(rel, code)...)
 	return append(out, preprocessorViolations(rel, code)...)
 }
 
@@ -605,6 +657,7 @@ func goViolations(rel, text, code string) []string {
 		return append(out, rel+": cannot parse: "+err.Error())
 	}
 	out = append(out, preambleViolations(rel, f)...)
+	out = append(out, methodDeclViolations(rel, f)...)
 	if inAx(rel) {
 		out = append(out, methodUseViolations(rel, f)...)
 	}
@@ -627,7 +680,16 @@ func TestNoForbiddenAPIs(t *testing.T) {
 	for _, want := range []string{"main.go", "pkg/draft/draft.go", "pkg/draft/ax/ax.go", "pkg/draft/ax/ax_darwin.c"} {
 		require.Contains(t, files, filepath.FromSlash(want), "walk missed %s", want)
 	}
-	var bad []string
+	var axNames []string
+	require.NoError(t, filepath.WalkDir(filepath.Join(root, axDir), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, path)
+			axNames = append(axNames, rel)
+		}
+		return err
+	}))
+	require.Contains(t, axNames, filepath.FromSlash(axCFile), "walk of %s missed %s", axDir, axCFile)
+	bad := axFileViolations(axNames)
 	all := map[string]string{}
 	for _, rel := range files {
 		b, err := os.ReadFile(filepath.Join(root, rel))
