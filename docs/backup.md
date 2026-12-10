@@ -13,7 +13,7 @@ What is backed up
 - **Voice note transcripts**, when transcription is set up. See [Voice note transcription](#voice-note-transcription).
 - **Media file locations.** The backup records the path and kind of each photo, video, document or voice note in WhatsApp's folder, but does not copy the file. If WhatsApp later deletes the file, it is gone.
 
-Each run copies only what changed since the last one, in a single database transaction: a run either saves the whole copy or nothing. Starting a run by hand while the hourly job is running is safe: the second run waits up to 30 seconds for the first, and if it is still busy, fails without writing anything.
+Each run copies only what changed since the last one, in a single database transaction: a run either saves the whole copy or nothing. Starting a run by hand while the hourly job is running is safe: the second run waits up to 30 seconds for the first, and if it is still busy, fails without changing the backed-up chats and messages.
 
 Where it lives
 --------------
@@ -23,7 +23,7 @@ Everything is in `~/Library/Application Support/whatsapp-mcp/`, a directory only
 | File | What it is |
 |---|---|
 | `backup.sqlite` | The backup (mode 0600). While a run is writing, `backup.sqlite-journal` appears beside it; when no run is active the backup is this one file. |
-| `backup.log` | The hourly job's output: one JSON line per run, or the error that stopped it. It is never rotated, so it grows by one line an hour. |
+| `backup.log` | The hourly job's output: one JSON summary line per run, plus any warnings, or the error that stopped it. It is never rotated, so it keeps growing. |
 | `whatsapp-mcp-backup` | The launcher the job runs. See [The launcher and Full Disk Access](#the-launcher-and-full-disk-access). |
 | `transcripts.sqlite` | The voice note transcript cache (mode 0600), shared with the MCP server, so each note is transcribed once. |
 | `models/` | The Whisper model used to transcribe voice notes. |
@@ -96,7 +96,7 @@ To run the hourly job immediately, through the launcher and its grant:
 make backup-now
 ```
 
-This runs `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, which you can also run directly. The `-k` stops a run that is already in progress before starting a new one. A stopped run never leaves a half-written copy, and the next run copies whatever it missed.
+This runs `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, which you can also run directly. The `-k` stops a run that is already in progress before starting a new one. The next run copies whatever a stopped run missed.
 
 You can also run the command yourself from a terminal, as long as the terminal app has Full Disk Access:
 
@@ -212,7 +212,7 @@ cd ~/Library/Application\ Support/whatsapp-mcp
 sqlite3 -readonly "file:backup.sqlite?mode=ro"
 ```
 
-Keep each query short and close the session when done: while a reader holds the file open, an hourly run waits for it, and a run that waits more than 30 seconds fails (recorded in `backup_runs`) and is retried the next hour.
+An idle `sqlite3` session does not get in the way of the hourly job, but a long query, or a transaction left open in a SQLite client, makes an hourly run wait. After 30 seconds the run fails and is retried the next hour. Depending on when it hit the lock, the failure is a `failed` row in `backup_runs`, or only a line in `backup.log` such as `record backup run: database is locked (5) (SQLITE_BUSY)`.
 
 Tables
 ------
@@ -275,7 +275,7 @@ One row per run.
 | `messages_added`, `messages_updated`, `messages_gone` | New rows, rows changed, and rows newly marked `gone_from_source_at`. |
 | `transcripts_added` | Voice transcripts added after the copy. |
 
-A failed run records its error here and exits non-zero; the data already in the backup is untouched.
+A failed run records its error here and exits non-zero; the data already in the backup is untouched. The exceptions are a run that cannot open the backup, or one that cannot write its first `backup_runs` row because another program holds a lock: that failure appears only in `backup.log`.
 
 Example queries
 ---------------
