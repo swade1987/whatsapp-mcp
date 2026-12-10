@@ -66,10 +66,7 @@ jobs:
       # Store the build provenance attestations.
       attestations: write
     steps:
-      - name: Harden the runner (audit outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
+      # No harden-runner on macOS: its agent installer fails there and would run under sudo in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
@@ -100,10 +97,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - name: Harden the runner (audit outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
-        with:
-          egress-policy: audit
+      # No harden-runner on macOS: its agent installer fails there and would run under sudo in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

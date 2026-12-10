@@ -6,6 +6,8 @@ release:
   # release-please creates the GitHub release and writes its notes from CHANGELOG.md; GoReleaser
   # only uploads the artifacts to it and leaves those notes alone.
   mode: keep-existing
+  # A re-run after a partial upload replaces the assets already there instead of failing on them.
+  replace_existing_artifacts: true
 builds:
   - id: whatsapp-mcp
     env:
