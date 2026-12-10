@@ -1,0 +1,126 @@
+Limitations
+===========
+
+What whatsapp-mcp cannot do today, and why. If you hit something that is not on this list, check the [FAQ](faq.md) and [troubleshooting](troubleshooting.md), then open an issue.
+
+Platform
+--------
+
+### macOS only
+
+whatsapp-mcp reads the database of the WhatsApp app for Mac and drives it through the macOS Accessibility API, neither of which exists elsewhere. See the [roadmap](roadmap.md) for other platforms.
+
+### Only the WhatsApp app for Mac, not WhatsApp Web
+
+It needs the native WhatsApp app for Mac (bundle identifier `net.whatsapp.WhatsApp`), because whatsapp-mcp reads the database that app keeps on disk and drafts through its window; WhatsApp Web runs in a browser and offers neither.
+
+### A WhatsApp update can break reading
+
+WhatsApp's database layout is undocumented and can change in any update; when a table or column moves, the affected tool usually fails with an error naming it, and nothing is written.
+
+### A WhatsApp update can break drafting
+
+Drafting finds WhatsApp's chat title, message box and chat list by their Accessibility identifiers; if an update renames one, drafting fails with "an element WhatsApp normally shows is missing" rather than guessing. Reading is unaffected.
+
+Setup
+-----
+
+### The first setup downloads about 1.6 GB
+
+Voice note transcription uses Whisper's multilingual `large-v3-turbo` model (`ggml-large-v3-turbo.bin`, about 1.6 GB), so the first setup needs the disk space and a download of that size.
+
+### Two macOS permissions are needed
+
+Reading needs Full Disk Access and drafting needs Accessibility, both granted to the app that runs your MCP client, because macOS protects WhatsApp's data and other apps' windows. See [configuration.md](configuration.md).
+
+Drafting
+--------
+
+### No sending, by design
+
+whatsapp-mcp never sends a message; you read every draft and press send yourself. See [safety.md](safety.md).
+
+### WhatsApp needs a window open
+
+Drafting refuses when WhatsApp has no window, because opening a chat would bring a windowless WhatsApp to the front; it also refuses when WhatsApp is locked.
+
+### Not while you are using WhatsApp
+
+When WhatsApp is the frontmost app and you have used the keyboard or mouse in the last 3 minutes, drafting refuses so it does not switch chats under you; it works while you use other apps.
+
+### Groups scrolled out of the chat list
+
+Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen; open or pin the chat, then ask again. Tracked in [#38](https://github.com/swade1987/whatsapp-mcp/issues/38).
+
+### Drafting into an archived chat leaves the Archived list showing
+
+To reach an archived chat without a phone number, drafting opens the Archived list and does not go back afterwards; the draft is correct, but WhatsApp is left on a different screen. Tracked in [#39](https://github.com/swade1987/whatsapp-mcp/issues/39).
+
+### Archived chats need WhatsApp in English
+
+The "Archived" entry is found by its English label, so with WhatsApp in another language, archived chats without a phone number cannot be reached.
+
+### Chats with a saved draft are refused
+
+If a chat already has an unsent draft, drafting refuses, because opening the chat could erase or overwrite text that may be yours.
+
+### Chats that share a name are refused
+
+WhatsApp's title is the only way to confirm the right chat is open, so when two chats have the same name, drafting refuses rather than guess; rename one in WhatsApp to draft into it.
+
+### Chats with no name are refused
+
+Without a name there is no title to confirm, so drafting into an unnamed chat is left to you.
+
+### Status updates and broadcast lists
+
+These are hidden from `list_chats` and `find_contact` and cannot be drafted into, because WhatsApp's own chat list does not show them.
+
+### One draft at a time
+
+Drafts are serialised across every whatsapp-mcp process on your Mac, because there is only one WhatsApp window; a draft that waits more than 30 seconds for another gives up.
+
+Reading
+-------
+
+### Long messages are truncated
+
+Message text and transcripts are capped at 4,000 characters in tool output, to bound what one message can put in front of the assistant; the [backup](backup.md) keeps the full text.
+
+### Search covers message text only
+
+`search_messages` matches message text and captions, not voice note transcripts, which live in a separate cache; the backup can search both.
+
+### Media other than voice notes is not shown
+
+Images, videos, documents and stickers come back with kind `media` and only their caption, if any, because whatsapp-mcp only interprets text and voice notes.
+
+Voice notes
+-----------
+
+### Only voice notes downloaded to your Mac
+
+A voice note whose audio WhatsApp has not downloaded comes back as `not_downloaded`, because there is nothing to transcribe.
+
+### Five new transcriptions per read
+
+`read_chat` transcribes at most five uncached voice notes per call and marks the rest `pending`, so one call cannot run for minutes; read the chat again to continue.
+
+### ffmpeg and whisper-cli must be on your PATH
+
+The server looks for `ffmpeg` and `whisper-cli` on the PATH it was started with; if either is missing, voice notes come back as `unavailable` with the reason.
+
+Backup
+------
+
+### Media files are not copied
+
+The backup records where each media file is and what kind it is, but not the file itself, so a file WhatsApp later deletes is gone; voice note transcripts are kept.
+
+### No consistent snapshot for other backup tools
+
+A tool that copies files on a schedule can catch `backup.sqlite` in the middle of a run. Tracked in [#40](https://github.com/swade1987/whatsapp-mcp/issues/40).
+
+### The launcher's permission is tied to one file
+
+macOS ties the Full Disk Access grant to the exact launcher file, so if it is rebuilt, moved or replaced, you need to grant it again. See [backup.md](backup.md#the-launcher-and-full-disk-access).
