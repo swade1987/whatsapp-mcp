@@ -31,7 +31,7 @@ What setup configures
 
 1. **Transcription model.** Downloads the Whisper model used to transcribe voice notes (about 1.6 GB) into the state directory, and checks its size and SHA-256. A model that is already there is not downloaded again.
 2. **MCP clients.** Registers whatsapp-mcp with Claude Code, Claude Desktop and Cursor, each in the way described in [Setting up each client by hand](#setting-up-each-client-by-hand). Without `--client`, it sets up each client it finds on this Mac and skips the others: Claude Code if the `claude` command is on your `PATH` or in one of the places Claude Code's installers put it (`~/.claude/local/claude` or `~/.local/bin/claude`), Claude Desktop if `Claude.app` is in `/Applications` or `~/Applications`, and Cursor if `Cursor.app` is in either of those folders.
-3. **Hourly backup.** Installs the launchd job that backs up your chats every hour. [backup.md](backup.md#setting-up-the-hourly-job) describes this step.
+3. **Hourly backup.** Installs the launchd job that backs up your chats every hour. [backup.md](backup.md#setting-up-the-hourly-job) describes this step. It also says whether backups transcribe voice notes, and applies `--no-backup-transcription` or `--backup-transcription` if you gave one; that part runs even with `--skip-backup`.
 
 A step that fails does not stop the later ones, but setup then exits with an error, and you can run it again once you have fixed the cause. Running it again changes nothing that is already set up, except that it reloads the hourly backup job. It refuses to run as root or with `sudo`, because everything it sets up belongs to your own user account.
 
@@ -40,7 +40,9 @@ A step that fails does not stop the later ones, but setup then exits with an err
 | `--client <name>` | Set up only this client: `claude-code`, `claude-desktop` or `cursor`. Repeat it for more than one. A client you name is set up even if setup cannot find its app on this Mac, though Claude Code still needs the `claude` command. |
 | `--skip-model` | Do not download the model. Voice notes are not transcribed until it is there. |
 | `--skip-clients` | Do not register with any MCP client. |
-| `--skip-backup` | Do not install the hourly backup job. |
+| `--skip-backup` | Do not install the hourly backup job. It does not affect `--no-backup-transcription` or `--backup-transcription`. |
+| `--no-backup-transcription` | Stop backups, the hourly job included, transcribing voice notes, by creating `no-backup-transcription` in the state directory. The MCP server still transcribes them. See [backup.md](backup.md#voice-note-transcription). |
+| `--backup-transcription` | Let backups transcribe voice notes again, by removing that file. Give one of the two, not both; without either, setup leaves the setting as it is and says which way it is set. |
 | `--log-level <level>` | `debug`, `info`, `warn` or `error`. |
 
 Setting up each client by hand
@@ -211,6 +213,7 @@ whatsapp-mcp keeps its own files in one directory, `~/Library/Application Suppor
 | `draft.lock` | server | A lock file that stops two drafts running at once, for example from two client sessions. |
 | `backup.sqlite` | backup | Your backup. See [backup.md](backup.md#where-it-lives). |
 | `backup.sqlite.lock` | backup | A lock file that stops two backups of the same file running at once. It sits beside the backup, wherever `--backup-file` puts it. |
+| `no-backup-transcription` | setup `--no-backup-transcription`, or you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [backup.md](backup.md#voice-note-transcription). |
 | `backup.log` | backup job | The hourly job's output. |
 | `whatsapp-mcp-backup` | setup | The launcher the hourly job runs, which holds its Full Disk Access grant. |
 

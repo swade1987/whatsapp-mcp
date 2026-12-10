@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	pkgbackup "github.com/swade1987/whatsapp-mcp/pkg/backup"
 	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
 )
 
@@ -39,10 +40,25 @@ type Env struct {
 type Options struct {
 	Clients                            []string // empty means every client found on this Mac
 	SkipModel, SkipClients, SkipBackup bool
+	// BackupTranscription turns voice note transcription off or on for backups run without
+	// --max-transcriptions, which includes the hourly job, or leaves it as it is.
+	BackupTranscription Transcription
 	// StateDir is where the model, launcher and backup.log go. The command always passes the default,
 	// which is where serve and the backup job look; tests pass a temporary directory.
 	StateDir string
 }
+
+// Transcription is what setup does to the file that turns transcription off for backups.
+type Transcription int
+
+const (
+	// TranscriptionUnchanged leaves the file as it is and says how to change it.
+	TranscriptionUnchanged Transcription = iota
+	// TranscriptionOff creates the file (--no-backup-transcription).
+	TranscriptionOff
+	// TranscriptionOn removes the file (--backup-transcription).
+	TranscriptionOn
+)
 
 // Client names, as --client takes them.
 const (
@@ -115,6 +131,7 @@ func Run(ctx context.Context, env *Env, opts Options) error {
 	}
 	r.heading("Hourly backup")
 	backupStep(env, opts, r)
+	transcriptionStep(opts, r)
 	if ctx.Err() != nil {
 		return r.stop(ctx.Err())
 	}
@@ -338,6 +355,48 @@ func backupStep(env *Env, opts Options, r *report) {
 		r.linef("But its last run failed: %s", msg)
 		r.grants = append(r.grants, "Replace the backup launcher, which cannot find whatsapp-mcp (for example after moving "+
 			"from make install to Homebrew): delete "+launcher+", run setup again, and give the new launcher Full Disk Access.")
+	}
+}
+
+// transcriptionStep creates or removes pkgbackup.NoTranscriptionFile as opts asks, or says how to.
+// The file applies to every backup run without --max-transcriptions, so this runs even with
+// --skip-backup.
+func transcriptionStep(opts Options, r *report) {
+	path := pkgbackup.NoTranscriptionPath(opts.StateDir)
+	off := pkgbackup.TranscriptionOff(opts.StateDir)
+	switch opts.BackupTranscription {
+	case TranscriptionOff:
+		if off {
+			r.linef("Voice note transcription for backups is already off: %s exists.", path)
+			return
+		}
+		if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
+			r.fail("Backup transcription", err)
+			return
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			r.fail("Backup transcription", err)
+			return
+		}
+		r.linef("Turned voice note transcription off for backups: created %s. "+
+			"Run setup with --backup-transcription to turn it back on.", path)
+	case TranscriptionOn:
+		if !off {
+			r.linef("Voice note transcription for backups is already on: %s does not exist.", path)
+			return
+		}
+		if err := os.Remove(path); err != nil {
+			r.fail("Backup transcription", err)
+			return
+		}
+		r.linef("Turned voice note transcription back on for backups: removed %s.", path)
+	default:
+		if off {
+			r.linef("Backups do not transcribe voice notes, because %s exists. "+
+				"Run setup with --backup-transcription to turn transcription back on.", path)
+			return
+		}
+		r.linef("Backups transcribe voice notes. Run setup with --no-backup-transcription to stop that.")
 	}
 }
 

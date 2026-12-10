@@ -104,11 +104,11 @@ You can also run the command yourself from a terminal, as long as the terminal a
 whatsapp-mcp backup
 ```
 
-`whatsapp-mcp backup` takes these flags. The hourly job always runs with the defaults.
+`whatsapp-mcp backup` takes these flags. The hourly job always runs with the defaults, so to change its transcription see [Voice note transcription](#voice-note-transcription).
 
 | Flag | Default | What it does |
 |---|---|---|
-| `--max-transcriptions` | `20` | Most voice notes to transcribe in this run. `0` turns transcription off for this run. |
+| `--max-transcriptions` | `20` | Most voice notes to transcribe in this run. `0` turns transcription off for this run. Without this flag, a file named `no-backup-transcription` in the state directory also turns it off. |
 | `--state-dir` | `~/Library/Application Support/whatsapp-mcp` | Where the backup, transcripts and model are. |
 | `--backup-file` | `<state-dir>/backup.sqlite` | Write the backup to another file. |
 | `--container-dir` | WhatsApp's folder, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared` | Where to read WhatsApp's database from. |
@@ -185,13 +185,13 @@ After each run has saved its copy, it transcribes up to 20 voice notes that have
 
 Transcription never fails a run. If a tool or the model is missing, the messages are still backed up, and when voice notes are waiting the run logs a warning with `"msg":"backup: transcription unavailable"` and the reason (for example `whisper model not found at <path>`), and the voice notes wait for a later run.
 
-Because the job runs under the launcher's grant, `ffmpeg` and `whisper-cli` also run with Full Disk Access while they transcribe. If you would rather the hourly job did not transcribe at all, the only way today is to remove the model file:
+Because the job runs under the launcher's grant, `ffmpeg` and `whisper-cli` also run with Full Disk Access while they transcribe. If you would rather the hourly job did not transcribe at all, run:
 
 ```console
-rm ~/Library/Application\ Support/whatsapp-mcp/models/ggml-large-v3-turbo.bin
+whatsapp-mcp setup --skip-model --skip-clients --skip-backup --no-backup-transcription
 ```
 
-Transcription checks for `ffmpeg`, `whisper-cli` and the model before it runs anything, so without the model neither tool is started. The MCP server uses the same model, so this also stops `read_chat` transcribing voice notes. `--max-transcriptions 0` turns transcription off only for a run you start yourself. A supported setting for the hourly job is tracked in [#72](https://github.com/swade1987/whatsapp-mcp/issues/72).
+This creates an empty file named `no-backup-transcription` in the state directory; creating it yourself with `touch` does the same. From the next run on, the backup skips voice notes, starts neither `ffmpeg` nor `whisper-cli`, and logs `"msg":"backup: transcription off"` with the file's path. The messages are still backed up and transcripts you already have stay, but new voice notes wait untranscribed until the file is gone. To turn transcription back on, run setup with `--backup-transcription` in place of `--no-backup-transcription`, or delete the file. Every setup run says which way it is set. The MCP server does not read this file, so `read_chat` still transcribes voice notes with the model. The file only sets the default: a run you start yourself with `--max-transcriptions` uses the number you give.
 
 Nothing is ever deleted
 -----------------------

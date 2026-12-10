@@ -209,7 +209,7 @@ This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `
 
 **What it means:** this is a warning. The messages were backed up, but voice notes could not be transcribed. The `reason` field says why, with the same wording as the [voice note errors](#voice-notes) above.
 
-**Fix:** as for the matching voice note error. If you removed the model on purpose to stop the hourly job transcribing, you can ignore it; see [backup.md](backup.md#voice-note-transcription).
+**Fix:** as for the matching voice note error. If you removed the model on purpose to stop the hourly job transcribing, run `whatsapp-mcp setup --skip-clients --skip-backup --no-backup-transcription` instead. It downloads the model again for the MCP server, and backups then skip transcription without this warning. See [backup.md](backup.md#voice-note-transcription).
 
 Other errors
 ------------

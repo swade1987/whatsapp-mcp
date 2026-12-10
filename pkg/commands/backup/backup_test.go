@@ -134,3 +134,48 @@ func TestSecondBackupStopsWhileOneIsRunning(t *testing.T) {
 	assert.Equal(t, 1, runs, "the second backup must not record a run")
 	assert.Equal(t, "running", status, "the live run must not be marked interrupted")
 }
+
+// runTranscribing runs the backup binary over the test fixture, which has one voice note, with a
+// stand-in model and a stub ffmpeg that records each run, and with no-backup-transcription in the
+// state directory if optOut. It returns whether ffmpeg ran.
+func runTranscribing(t *testing.T, bin string, optOut bool, args ...string) bool {
+	t.Helper()
+	state := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(state, "models"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(state, "models", "ggml-large-v3-turbo.bin"), nil, 0o600))
+	if optOut {
+		require.NoError(t, os.WriteFile(filepath.Join(state, "no-backup-transcription"), nil, 0o600))
+	}
+	stubs := t.TempDir()
+	ran := filepath.Join(t.TempDir(), "ffmpeg-ran")
+	//nolint:gosec // the stubs must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "ffmpeg"), []byte("#!/bin/sh\ntouch \"$STUB_RAN\"\nexit 1\n"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "whisper-cli"), []byte("#!/bin/sh\nexit 1\n"), 0o700)) //nolint:gosec // as above
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args = append([]string{"backup", "--container-dir", storetest.Build(t), "--state-dir", state}, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "STUB_RAN="+ran,
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	off := strings.Contains(string(out), `"msg":"backup: transcription off"`) &&
+		strings.Contains(string(out), filepath.Join(state, "no-backup-transcription")+" exists")
+	_, err = os.Stat(ran)
+	ffmpegRan := err == nil
+	require.Equal(t, !ffmpegRan, off, "the log says transcription is off exactly when it was:\n%s", out)
+	return ffmpegRan
+}
+
+// The hourly job runs backup with no flags, so a file in the state directory is how you turn its
+// transcription off: then ffmpeg and whisper-cli never run under the launcher's Full Disk Access.
+func TestNoBackupTranscriptionFile(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "whatsapp-mcp")
+	out, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../..").CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	assert.True(t, runTranscribing(t, bin, false), "without the file, the backup transcribes")
+	assert.False(t, runTranscribing(t, bin, true), "with the file, the backup must not start ffmpeg")
+	assert.True(t, runTranscribing(t, bin, true, "--max-transcriptions", "5"), "an explicit flag wins over the file")
+}
