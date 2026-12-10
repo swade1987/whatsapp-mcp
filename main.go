@@ -4,7 +4,6 @@ import (
 	"os"
 	"path"
 
-	"github.com/rancher/wrangler/pkg/signals"
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
 	"github.com/urfave/cli/v2"
 	"go.uber.org/zap"
@@ -60,7 +59,8 @@ func main() {
 		)
 	}
 
-	ctx := signals.SetupSignalContext()
+	ctx, stop := common.SignalContext()
+	defer stop()
 	if err := app.RunContext(ctx, os.Args); err != nil {
 		logger.Fatal("application error",
 			zap.Error(err),

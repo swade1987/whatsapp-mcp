@@ -5,9 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 
 	"github.com/urfave/cli/v2"
 
@@ -18,12 +16,12 @@ import (
 	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
 )
 
-// Execute is the CLI action. Ctrl-C cancels the context, which stops a download and removes its
-// partial file, or stops setup before its next client or step. Errors are printed plainly rather than
+// Execute is the CLI action. The first Ctrl-C cancels the context, which stops a download and removes
+// its partial file, or stops setup once the command in progress finishes. Errors are printed plainly rather than
 // as a log line.
 func Execute(c *cli.Context) error {
-	ctx, stop := signal.NotifyContext(c.Context, os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	ctx := c.Context // canceled by the first Ctrl-C; later ones are ignored (common.SignalContext)
+	defer announceStop(ctx, c.App.ErrWriter)()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
