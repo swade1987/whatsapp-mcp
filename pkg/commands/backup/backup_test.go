@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,7 +109,10 @@ func TestSecondBackupStopsWhileOneIsRunning(t *testing.T) {
 	t.Cleanup(func() { _ = lock.Close() })
 	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 
-	cmd := exec.CommandContext(context.Background(), bin, "backup",
+	// A backup that waited for the lock instead of stopping would otherwise hang the test.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "backup",
 		"--container-dir", storetest.Build(t), "--state-dir", state, "--max-transcriptions", "0")
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	var stderr strings.Builder

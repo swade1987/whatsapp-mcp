@@ -71,7 +71,24 @@ func TestRunKillsTheToolsProcessGroup(t *testing.T) {
 // A descendant that left the tool's process group survives the kill. run must still return
 // promptly rather than wait for it to close the tool's output.
 func TestRunDoesNotWaitForAnEscapedDescendant(t *testing.T) {
-	// perl writes its PID only once it has left the group, so the cancel cannot arrive before that.
-	_, took := runCanceled(t, `perl -e 'setpgrp(0, 0); open(my $f, ">", $ARGV[0]) or die; print $f $$; close $f; sleep 30' "$1" & wait`)
+	// The escaping descendant is this test binary, run as escapeHelper. It writes its PID only once
+	// it has left the group, so the cancel cannot arrive before that.
+	t.Setenv(escapeHelperEnv, "1")
+	_, took := runCanceled(t, `"`+os.Args[0]+`" -test.run='^TestEscapeHelper$' "$1" & wait`)
 	assert.Less(t, took, 3*time.Second)
+}
+
+const escapeHelperEnv = "WHATSAPP_MCP_ESCAPE_HELPER"
+
+// TestEscapeHelper is not a test: TestRunDoesNotWaitForAnEscapedDescendant runs the test binary in
+// this mode as a descendant of a tool. It moves into a process group of its own, writes its PID to
+// the file named by its last argument, and then keeps the tool's output open for 30 seconds.
+func TestEscapeHelper(t *testing.T) {
+	if os.Getenv(escapeHelperEnv) == "" {
+		t.Skip("only runs as a descendant of TestRunDoesNotWaitForAnEscapedDescendant")
+	}
+	require.NoError(t, syscall.Setpgid(0, 0))
+	pidFile := os.Args[len(os.Args)-1]
+	require.NoError(t, os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600)) //nolint:gosec // the parent test chose it
+	time.Sleep(30 * time.Second)
 }
