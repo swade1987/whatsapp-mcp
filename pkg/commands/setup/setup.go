@@ -39,7 +39,9 @@ type Env struct {
 type Options struct {
 	Clients                            []string // empty means every client found on this Mac
 	SkipModel, SkipClients, SkipBackup bool
-	StateDir                           string
+	// StateDir is where the model, launcher and backup.log go. The command always passes the default,
+	// which is where serve and the backup job look; tests pass a temporary directory.
+	StateDir string
 }
 
 // Client names, as --client takes them.

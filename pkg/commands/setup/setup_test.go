@@ -156,7 +156,9 @@ func TestSetupCommandRegistered(t *testing.T) {
 			flags = append(flags, fl.Names()[0])
 		}
 	}
-	require.Subset(t, flags, []string{"client", "skip-model", "skip-clients", "skip-backup", "state-dir"})
+	require.Subset(t, flags, []string{"client", "skip-model", "skip-clients", "skip-backup"})
+	require.NotContains(t, flags, "state-dir",
+		"the client entries and the backup job use the default state directory, so setup must not offer another")
 }
 
 func TestRunRefusesRoot(t *testing.T) {

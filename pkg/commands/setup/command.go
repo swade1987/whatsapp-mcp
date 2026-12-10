@@ -52,7 +52,7 @@ func Execute(c *cli.Context) error {
 		SkipModel:   c.Bool("skip-model"),
 		SkipClients: c.Bool("skip-clients"),
 		SkipBackup:  c.Bool("skip-backup"),
-		StateDir:    c.String("state-dir"),
+		StateDir:    transcribe.DefaultConfig().StateDir,
 	}))
 }
 
@@ -82,8 +82,6 @@ func init() {
 			&cli.BoolFlag{Name: "skip-model", Usage: "do not download the Whisper model (about 1.6 GB) used to transcribe voice notes"},
 			&cli.BoolFlag{Name: "skip-clients", Usage: "do not register with any MCP client"},
 			&cli.BoolFlag{Name: "skip-backup", Usage: "do not install the hourly backup job"},
-			&cli.StringFlag{Name: "state-dir", Usage: "where the model, backup and transcripts live",
-				Value: transcribe.DefaultConfig().StateDir},
 		),
 		Action: Execute,
 	})
