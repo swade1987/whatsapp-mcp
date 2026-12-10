@@ -3,6 +3,9 @@ release:
   github:
     owner: swade1987
     name: whatsapp-mcp
+  # release-please creates the GitHub release and writes its notes from CHANGELOG.md; GoReleaser
+  # only uploads the artifacts to it and leaves those notes alone.
+  mode: keep-existing
 builds:
   - id: whatsapp-mcp
     env:
@@ -37,18 +40,19 @@ archives:
       - whatsapp-mcp
     name_template: "{{ .ProjectName }}-v{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ .Arm }}"
 signs:
-  # ids must name the build and archive id above, or the binaries and archives go unsigned.
+  # Keyless signing: cosign gets a short-lived certificate from the workflow's GitHub OIDC token.
+  # cosign v3 writes the signature and certificate into one Sigstore bundle per artifact.
+  # ids must name the archive id above, or the archives go unsigned. checksums.txt is signed too.
   - ids:
       - whatsapp-mcp
     cmd: cosign
-    signature: "${artifact}.sig"
-    certificate: "${artifact}.pem"
-    args: ["sign-blob", "--yes", "--oidc-provider=github", "--oidc-issuer=https://token.actions.githubusercontent.com", "--output-certificate=${certificate}", "--output-signature=${signature}", "${artifact}"]
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--yes", "--oidc-provider=github-actions", "--bundle=${signature}", "${artifact}"]
     artifacts: all
 checksum:
   name_template: "checksums.txt"
 snapshot:
   version_template: '{{ trimprefix .Summary "v" }}'
-# We are skipping changelog because we are using semantic release
+# release-please writes CHANGELOG.md and the release notes.
 changelog:
   disable: true
