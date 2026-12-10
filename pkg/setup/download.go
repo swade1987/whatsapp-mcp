@@ -38,7 +38,7 @@ var downloadClient = &http.Client{Transport: &http.Transport{
 
 // HTTPGet is the Getter that downloads over HTTP(S), following redirects. The request is bound to ctx,
 // and any non-2xx status is an error, so an error page is never written to w. There is no idle-read
-// timeout: a server that stops sending mid-body stalls the download until ctx is cancelled (Ctrl-C).
+// timeout: a server that stops sending mid-body stalls the download until ctx is canceled (Ctrl-C).
 // Errors name url.
 func HTTPGet(ctx context.Context, url string, w io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
