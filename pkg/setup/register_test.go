@@ -140,10 +140,31 @@ func TestRegisterClaudeCodeRefusesStaleCommandWithExtraArgs(t *testing.T) {
 	require.Equal(t, Unchanged, got)
 	require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
 	require.ErrorContains(t, err, `claude mcp add -s user whatsapp -e 'LOGLEVEL=debug' -e 'NOTE=it'\''s here' -- '`+bin+`' serve`)
-	require.ErrorContains(t, err, "append your other arguments")
-	require.ErrorContains(t, err, "--state-dir /Users/someone/my state")
+	_, appended, found := strings.Cut(err.Error(), "quoting any that contain spaces: ")
+	require.True(t, found, err.Error())
+	require.True(t, strings.HasPrefix(appended, "--state-dir /Users/someone/my state ("), "only the arguments after serve are to be appended: %s", appended)
 	require.ErrorContains(t, err, "environment values")
 	require.Equal(t, []string{getLine}, r.calls, "arguments cannot be rebuilt exactly from get's output, so nothing is changed")
+}
+
+func TestRegisterClaudeCodeRefusesStaleCommandNotRunningServe(t *testing.T) {
+	r := registered(getOutput("user", "/old/whatsapp-mcp", "foo serve"))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin)
+	require.Equal(t, Unchanged, got)
+	require.ErrorContains(t, err, `"foo serve"`)
+	require.ErrorContains(t, err, "do not start with \"serve\"")
+	require.NotContains(t, err.Error(), "append", "there is nothing safe to append after serve")
+	require.Equal(t, []string{getLine}, r.calls)
+}
+
+func TestRegisterClaudeCodeReplacesStaleCommandWithNoArgs(t *testing.T) {
+	r := registered(getOutput("user", "/old/whatsapp-mcp", ""))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin)
+	require.NoError(t, err)
+	require.Equal(t, Updated, got)
+	require.Equal(t, []string{getLine, removeLine, addLine}, r.calls)
 }
 
 func TestRegisterClaudeCodeLeavesOtherScopes(t *testing.T) {
@@ -296,6 +317,16 @@ func TestRegisterJSONClientRefusesArgsNotStartingWithServe(t *testing.T) {
 	require.Equal(t, body, readFile(t, path))
 }
 
+func TestRegisterJSONClientRefusesArgsNotAList(t *testing.T) {
+	body := `{"mcpServers": {"whatsapp": {"command": "/old/whatsapp-mcp", "args": "serve"}}}`
+	path := writeConfig(t, body)
+
+	got, _, err := RegisterJSONClient(path, testBin)
+	require.Equal(t, Unchanged, got)
+	require.ErrorContains(t, err, "must be a list")
+	require.Equal(t, body, readFile(t, path))
+}
+
 func TestRegisterJSONClientAddsServeWhenArgsMissing(t *testing.T) {
 	path := writeConfig(t, `{"mcpServers": {"whatsapp": {"command": "/old/whatsapp-mcp", "env": {"A": "1"}}}}`)
 
@@ -337,7 +368,7 @@ func TestRegisterJSONClientKeepsFirstBackup(t *testing.T) {
 	got, backup, err := RegisterJSONClient(path, testBin)
 	require.NoError(t, err)
 	require.Equal(t, Updated, got)
-	require.Empty(t, backup, "an existing backup is not replaced, so nothing new was backed up")
+	require.Equal(t, path+".bak", backup, "the existing backup still holds the original, so its path is returned")
 	require.Equal(t, original, readFile(t, path+".bak"))
 }
 
