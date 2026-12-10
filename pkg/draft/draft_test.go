@@ -801,6 +801,10 @@ func TestLaggingDraftRestoreIsNotOverwritten(t *testing.T) {
 			h := newHarness(t)
 			h.app.restore[nameTeam] = "the user's restored text"
 			h.app.restoreReads = n
+			// A settle window far longer than these lags need (ten 1 ms polls), so the restore
+			// lands inside it even on a loaded machine. It costs no time when the check works:
+			// waitEmpty returns as soon as it reads the restored text.
+			h.env.Settle = 5 * time.Second
 			out, err := h.draft(idTeam, "x")
 			require.Error(t, err)
 			assert.False(t, out.Verified)
