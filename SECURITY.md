@@ -1,7 +1,7 @@
 Security policy
 ===============
 
-whatsapp-mcp reads your private messages and can place text in WhatsApp's message box, so a security bug here can expose or misuse what is in your chats. Reports are welcome and taken seriously.
+whatsapp-mcp reads your private messages and can place text in WhatsApp's message box, so a security bug here can expose or misuse what is in your chats.
 
 Supported versions
 ------------------
@@ -13,6 +13,8 @@ Security fixes go into the latest minor release of 1.x. Fixes are not backported
 | Latest 1.x minor release | Yes |
 | Older 1.x minor releases | No |
 | Anything before 1.0.0 | No |
+
+Before the first release, and for builds from `main`, report against the latest commit on `main`.
 
 Reporting a vulnerability
 -------------------------
@@ -48,13 +50,17 @@ In scope is anything in this repository that could:
 - place a draft in a chat other than the one requested
 - write to WhatsApp's database, which whatsapp-mcp opens read-only
 - leak message content, transcripts or the backup off your Mac
-- let the text of a message instruct the AI assistant using whatsapp-mcp (prompt injection), for example by getting the assistant to read other chats or to draft text the user did not ask for
+- let message text defeat the server's untrusted-data framing, for example text that passes itself off as tool output or as the server's own instructions (prompt injection; the framing is in `pkg/commands/serve/tools.go`)
+- let message text, or anything else, get around one of the checks that make `draft_message` refuse
 
 Out of scope:
 
 - vulnerabilities in WhatsApp, macOS, your MCP client or the AI model itself; report those to their vendors
-- attacks that already need full control of your user account on the Mac, since such an attacker can read WhatsApp's data directly
+- an AI model following instructions found in message text that whatsapp-mcp labels as untrusted data; the server can label message text, but it cannot stop a model from obeying what it reads
+- another process running as you reading the backup or transcripts in `~/Library/Application Support/whatsapp-mcp/`; macOS trusts processes running as the same user everywhere outside locations it protects with privacy permissions, and that directory is not one of them
 - the documented behaviour in [docs/limitations.md](docs/limitations.md), unless you can show it is exploitable
+
+The backup holds your message history in a plain SQLite database, protected only by your macOS user account and FileVault.
 
 [docs/safety.md](docs/safety.md) describes the protections whatsapp-mcp is meant to provide. A way around any of them is in scope.
 
