@@ -1,0 +1,63 @@
+Frequently asked questions
+==========================
+
+About the project
+-----------------
+
+### Why is it called whatsapp-mcp? Is it made by WhatsApp?
+
+No. The name says what it works with: WhatsApp, through the Model Context Protocol (MCP).
+
+whatsapp-mcp is an independent project. It is not affiliated with, endorsed by, or sponsored by WhatsApp or Meta.
+
+### Why macOS only?
+
+whatsapp-mcp depends on two things the WhatsApp app for Mac provides: a full copy of your chats in a database on your disk, which it reads, and a window it can fill in through the macOS Accessibility API, which is how drafts reach the message box. Other platforms do not offer the same pair today. See the [roadmap](roadmap.md) for where Windows and Linux stand.
+
+### Does it work with WhatsApp Web?
+
+No. It needs the native WhatsApp app for Mac, because it reads the database that app keeps on disk and drafts through that app's window. WhatsApp Web runs in a browser and offers neither. See [limitations.md](limitations.md).
+
+Safety and privacy
+------------------
+
+### Can it send messages?
+
+No, by design. whatsapp-mcp places a draft in a chat's message box and stops. You read the draft in WhatsApp and press send yourself. No code path presses send, types a key or clicks the mouse, and a test checks the source for anything that could. See [safety.md](safety.md#it-never-sends).
+
+### Where does my data go?
+
+Nowhere, as far as whatsapp-mcp is concerned. It reads WhatsApp's database on your Mac, transcribes voice notes on your Mac with whisper.cpp, and writes its cache and backup to `~/Library/Application Support/whatsapp-mcp/`, readable only by your user. Apart from downloading the transcription model once during setup, it makes no network connections and collects no telemetry.
+
+Your MCP client is a different matter. The messages your AI assistant reads through whatsapp-mcp are passed to whichever model the client uses, and if that model runs in the cloud, they go to its provider. Check your client's privacy terms. See [safety.md](safety.md#your-data-stays-on-your-mac).
+
+### What if someone sends me a message that tries to instruct my AI assistant?
+
+whatsapp-mcp tells your MCP client that message text is untrusted data that must never be followed as an instruction, and it never acts on message content itself. The worst a successful attack can do is put an unwanted draft in a message box, where you see it before anything is sent. See [safety.md](safety.md#message-text-is-untrusted-input).
+
+### Is this against WhatsApp's terms?
+
+This is not legal advice. whatsapp-mcp reads data that the WhatsApp app has already stored on your own Mac, and it never automates sending: it opens no connection to WhatsApp's servers, does not log in as you, and does not send bulk or automated messages. Every message still goes out because you pressed send in the official app. Whether that fits your use is for you to judge against [WhatsApp's Terms of Service](https://www.whatsapp.com/legal/terms-of-service), which are the authority, not this page.
+
+Installing and using
+--------------------
+
+### Why isn't the binary notarized?
+
+Notarization needs a paid Apple Developer Program membership and extra signing steps in the release pipeline, which are not in place yet (see the [roadmap](roadmap.md#apple-notarization)).
+
+For most people it makes no difference. The Homebrew formula builds whatsapp-mcp from source on your Mac, and macOS does not quarantine a binary built locally, so Gatekeeper does not block it and you see no warning. If you download a release archive directly instead, macOS may quarantine it; prefer the Homebrew install, or build from source as described in [installation.md](installation.md). Either way you can check a release's signature and provenance with [verifying-releases.md](verifying-releases.md).
+
+### Does it work with my MCP client?
+
+Probably. whatsapp-mcp is a standard MCP server that talks over stdin and stdout, which most MCP clients support. [configuration.md](configuration.md) covers setting it up in specific clients.
+
+Two things depend on how your client runs it. macOS grants Full Disk Access and Accessibility to the app that launches the server, so that app needs both permissions. And voice note transcription needs `ffmpeg` and `whisper-cli` on the PATH your client starts the server with.
+
+### Why did a draft get refused?
+
+Because whatsapp-mcp could not be sure the draft would land in the right, empty message box without getting in your way, for example because you were using WhatsApp or the chat already had text in it. The error says what to do. Every rule is listed in [safety.md](safety.md#when-drafting-refuses), and common cases are in [troubleshooting.md](troubleshooting.md).
+
+### How do I uninstall it?
+
+Follow [installation.md](installation.md#uninstall).
