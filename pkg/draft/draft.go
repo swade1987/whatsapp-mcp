@@ -361,10 +361,16 @@ func (d *Drafter) openByRow(ctx context.Context, ui UI, chat *store.Chat) error 
 			return uiError("open the archived chats", err)
 		}
 		// Go back to the main chat list once the row is pressed, or
-		// straight away if it is not found. Best effort: the title and
-		// message box checks that follow the press cover anything it
-		// changes, and a failure only leaves the Archived list showing.
-		defer func() { _ = ui.PressArchivedBack() }()
+		// straight away if it is not found, unless the user has come to
+		// WhatsApp meanwhile (the rule scrolling back follows). Best effort:
+		// the title and message box checks that follow the press cover
+		// anything it changes, and a failure only leaves the Archived list
+		// showing.
+		defer func() {
+			if d.notInUse() == nil {
+				_ = ui.PressArchivedBack()
+			}
+		}()
 		row, err = d.pollRow(ctx, ui, chat.Name)
 		if err != nil {
 			return err

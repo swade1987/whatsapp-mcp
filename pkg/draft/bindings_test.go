@@ -443,3 +443,29 @@ func TestArchivedBackBinding(t *testing.T) {
 		assert.NotEmpty(t, required(f), "%s: %q -> %q", c.file, c.from, c.to)
 	}
 }
+
+// TestArchivedBackReadsArePinned: archived_back_in_bar may only recognize an AXHeading and an
+// element whose identifier is BackButton. Widening either, or reading anything else, is caught.
+func TestArchivedBackReadsArePinned(t *testing.T) {
+	const ok = `static AXError archived_back_in_bar(AXUIElementRef el, AXUIElementRef *out) {
+	if ((err = attr_equals(k, kAXRoleAttribute, CFSTR("AXHeading"), &it->heading)) != kAXErrorSuccess ||
+	    (err = attr_equals(k, CFSTR("AXIdentifier"), CFSTR("BackButton"), &it->back)) != kAXErrorSuccess) {
+		return err;
+	}
+	return 0;
+}
+`
+	assert.Empty(t, archivedBackViolations(ok))
+	for name, c := range map[string]struct{ from, to string }{
+		"K7: the Close button":     {`CFSTR("BackButton")`, `CFSTR("CloseButton")`},
+		"another heading role":     {`CFSTR("AXHeading")`, `CFSTR("AXStaticText")`},
+		"the role read by title":   {`kAXRoleAttribute, CFSTR("AXHeading")`, `kAXTitleAttribute, CFSTR("AXHeading")`},
+		"the id read as the role":  {`CFSTR("AXIdentifier"), CFSTR("BackButton")`, `kAXRoleAttribute, CFSTR("BackButton")`},
+		"the back flag left unset": {`&it->back)`, `&it->pressable)`},
+		"an extra literal":         {"return 0;", `return attr_equals(k, CFSTR("AXIdentifier"), CFSTR("CloseButton"), &it->back);`},
+		"no function":              {"archived_back_in_bar(", "archived_back_in_bars("},
+	} {
+		assert.NotEmpty(t, archivedBackViolations(replaceOnce(t, ok, c.from, c.to)), name)
+	}
+	assert.NotEmpty(t, archivedBackViolations(ok+ok), "two definitions")
+}

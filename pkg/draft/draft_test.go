@@ -95,6 +95,7 @@ type fakeApp struct {
 	mainOff, archOff int
 	scrollStuck      bool             // scrolling has no effect
 	onScroll         func(a *fakeApp) // runs after each scroll
+	onPress          func(a *fakeApp) // runs after each row press
 	maxOff           int              // the furthest either list was scrolled
 	// churnAfterPress makes a new chat arrive at the top of the main list on
 	// every read once a row has been pressed, so the list never settles.
@@ -286,6 +287,9 @@ func (u *fakeUI) PressChatRow(name string) error {
 	defer u.app.mu.Unlock()
 	if err := u.app.record(u.id, opPress, name); err != nil {
 		return err
+	}
+	if u.app.onPress != nil {
+		u.app.onPress(u.app)
 	}
 	n := 0
 	for _, r := range u.rows() {
@@ -1313,4 +1317,17 @@ func TestArchivedListScrolledBackBeforeGoingBack(t *testing.T) {
 	assert.Equal(t, 0, h.app.archOff, "the archived list is scrolled back")
 	assert.Equal(t, 0, h.app.mainOff, "the main list is not scrolled")
 	assert.False(t, h.app.archived, "the main chat list is showing again")
+}
+
+// TestNoBackWhenTheUserComesToWhatsApp: going back from the Archived list is not done under a user
+// who has come to WhatsApp after the chat's row was pressed, the same rule scrolling back follows.
+func TestNoBackWhenTheUserComesToWhatsApp(t *testing.T) {
+	h := newHarness(t)
+	h.idle = 5
+	h.app.onPress = func(*fakeApp) { h.front = ax.BundleID }
+	_, _ = h.draft(idOldGroup, "x")
+	assert.True(t, h.app.called("PressArchived"), "the chat was reached through Archived")
+	assert.Equal(t, []string{nameOldGroup}, h.app.pressed())
+	assert.False(t, h.app.called("PressArchivedBack"), "Back is not pressed while the user is in WhatsApp")
+	assert.True(t, h.app.archived, "the Archived list is left showing")
 }

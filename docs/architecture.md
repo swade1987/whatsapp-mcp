@@ -136,7 +136,7 @@ sequenceDiagram
             D->>W: Scroll it back until the row first on screen before is first again
         end
         opt The Archived list was opened above
-            D->>W: Press the Archived list's Back button (best effort, also when the row was not found)
+            D->>W: Press the Archived list's Back button (best effort, also when the row was not found; skipped if the user is in WhatsApp)
         end
     end
     loop Up to 5 seconds

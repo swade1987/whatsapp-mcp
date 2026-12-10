@@ -476,6 +476,44 @@ func required(files map[string]string) []string {
 	return out
 }
 
+// archivedBackReads are the only string literals archived_back_in_bar may use, in this order,
+// and the two reads that must use them. Together they pin what makes a navigation-bar child the
+// Archived heading or the Back button, so neither can be widened to another element (a Close
+// button, say) without the scan failing.
+var (
+	archivedBackLiterals = []string{`CFSTR("AXHeading")`, `CFSTR("AXIdentifier")`, `CFSTR("BackButton")`}
+	archivedBackReads    = []*regexp.Regexp{
+		regexp.MustCompile(`attr_equals\(k, kAXRoleAttribute, CFSTR\("AXHeading"\), &it->heading\)`),
+		regexp.MustCompile(`attr_equals\(k, CFSTR\("AXIdentifier"\), CFSTR\("BackButton"\), &it->back\)`),
+	}
+	cfstrLiteral = regexp.MustCompile(`CFSTR\("[^"]*"\)`)
+)
+
+// archivedBackViolations checks archived_back_in_bar in ax_darwin.c (code with comments blanked):
+// it must exist once, use exactly the literals in archivedBackLiterals, and make each read in
+// archivedBackReads exactly once.
+func archivedBackViolations(code string) []string {
+	var bodies []string
+	for _, f := range cFuncs(code) {
+		if f.name == "archived_back_in_bar" {
+			bodies = append(bodies, code[f.start:f.end])
+		}
+	}
+	if len(bodies) != 1 {
+		return []string{fmt.Sprintf("%s: want one archived_back_in_bar, found %d", axCFile, len(bodies))}
+	}
+	var out []string
+	if got := cfstrLiteral.FindAllString(bodies[0], -1); !slices.Equal(got, archivedBackLiterals) {
+		out = append(out, fmt.Sprintf("%s: archived_back_in_bar uses %q; want exactly %q", axCFile, got, archivedBackLiterals))
+	}
+	for _, r := range archivedBackReads {
+		if n := len(r.FindAllString(bodies[0], -1)); n != 1 {
+			out = append(out, fmt.Sprintf("%s: archived_back_in_bar has %d of %s; want 1", axCFile, n, r))
+		}
+	}
+	return out
+}
+
 // missingCallSites reports each home function lacking its restricted calls.
 func missingCallSites(sites map[callSite]int) []string {
 	var out []string
@@ -865,6 +903,7 @@ func TestNoForbiddenAPIs(t *testing.T) {
 		scanned[rel] = true
 	}
 	bad = append(bad, goListViolations(goList(t, root), scanned)...)
+	bad = append(bad, archivedBackViolations(stripComments(all[axCFile]))...)
 	require.Empty(t, bad)
 	require.Empty(t, required(all))
 }

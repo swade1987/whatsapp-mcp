@@ -56,7 +56,7 @@ An archived chat is looked for the same way in the Archived list, which drafting
 
 ### Going back from the Archived list is best effort
 
-To reach an archived chat without a phone number, drafting opens the Archived list, presses the chat's row, then presses the list's Back button to return to the main chat list. If the Archived list was scrolled to find the row, it is scrolled back first. If the Back button cannot be found or pressed, the draft is still placed and checked, and WhatsApp is left on the Archived list; press Back yourself.
+To reach an archived chat without a phone number, drafting opens the Archived list, presses the chat's row, then presses the list's Back button to return to the main chat list. If the Archived list was scrolled to find the row, it is scrolled back first. Back is not pressed if you start using WhatsApp meanwhile, which leaves the Archived list showing. If Back cannot be found or pressed, the draft is still placed and checked, and WhatsApp is left on the Archived list; press Back yourself. Going back has been checked in two runs in one test chat on one WhatsApp version, both reaching a row already on screen in the Archived list.
 
 ### Archived chats need WhatsApp in English
 
