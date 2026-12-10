@@ -1,12 +1,15 @@
 package draft
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -339,10 +342,20 @@ func isAppMethod(fd *ast.FuncDecl) bool {
 	return ok && id.Name == "App"
 }
 
+// The only cgo flags allowed, and the only #cgo lines a preamble may hold. Any other flag could
+// link a prebuilt library (-L, -l) or force in a header (-include) the scan never reads.
+var (
+	allowedCFlags   = []string{"-Wall"}
+	allowedLDFlags  = []string{"-framework", "ApplicationServices", "-framework", "CoreFoundation"}
+	allowedCgoLines = []string{
+		"#cgo CFLAGS: " + strings.Join(allowedCFlags, " "),
+		"#cgo LDFLAGS: " + strings.Join(allowedLDFlags, " "),
+	}
+)
+
 // Lines a cgo preamble may hold. Anything else there is C that no C rule would see, because
 // comments are blanked before the rules run.
 var (
-	cgoLine     = regexp.MustCompile(`^#cgo\s+(CFLAGS|LDFLAGS):[\w ./=-]*$`)
 	includeLine = regexp.MustCompile(`^#include\s+(<[\w/.]+\.h>|"ax_darwin\.h")$`)
 )
 
@@ -361,7 +374,7 @@ func preambleViolations(rel string, f *ast.File) []string {
 			}
 			for _, line := range strings.Split(body, "\n") {
 				line = strings.TrimSpace(line)
-				if line != "" && !cgoLine.MatchString(line) && !includeLine.MatchString(line) {
+				if line != "" && !slices.Contains(allowedCgoLines, line) && !includeLine.MatchString(line) {
 					out = append(out, fmt.Sprintf("%s: cgo preamble may hold only #cgo and #include lines, found %q", rel, line))
 				}
 			}
@@ -503,9 +516,107 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
+// listedPackage is the part of `go list -json` output the scan checks. Dir is relative to the
+// repository root for packages of this module.
+type listedPackage struct {
+	Dir               string
+	Module            *listedModule
+	Error             *listedError
+	GoFiles           []string
+	CgoFiles          []string
+	CFiles            []string
+	CXXFiles          []string
+	MFiles            []string
+	HFiles            []string
+	FFiles            []string
+	SFiles            []string
+	SwigFiles         []string
+	SwigCXXFiles      []string
+	SysoFiles         []string
+	IgnoredGoFiles    []string
+	IgnoredOtherFiles []string
+	CgoCFLAGS         []string
+	CgoCPPFLAGS       []string
+	CgoCXXFLAGS       []string
+	CgoFFLAGS         []string
+	CgoLDFLAGS        []string
+	CgoPkgConfig      []string
+}
+
+type listedModule struct{ Main bool }
+
+type listedError struct{ Err string }
+
+// goListViolations checks the Go toolchain's own view of this module's packages: every file it
+// compiles, or leaves out only because of a build constraint, must be one the scan read; and a
+// package's cgo flags must be exactly the allowed ones if it has cgo files, and none otherwise.
+// Packages from other modules (the standard library, dependencies) are not checked.
+func goListViolations(pkgs []listedPackage, scanned map[string]bool) []string {
+	var out []string
+	ours := 0
+	for i := range pkgs {
+		p := &pkgs[i]
+		if p.Module == nil || !p.Module.Main {
+			continue
+		}
+		ours++
+		if p.Error != nil {
+			out = append(out, p.Dir+": go list: "+p.Error.Err)
+		}
+		for _, files := range [][]string{p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles,
+			p.SwigFiles, p.SwigCXXFiles, p.SysoFiles, p.IgnoredGoFiles, p.IgnoredOtherFiles} {
+			for _, f := range files {
+				rel := filepath.ToSlash(filepath.Join(p.Dir, f))
+				if !scanned[rel] && !strings.HasSuffix(rel, "_test.go") {
+					out = append(out, rel+": compiled by Go but not read by the scan")
+				}
+			}
+		}
+		wantC, wantLD := []string(nil), []string(nil)
+		if len(p.CgoFiles) > 0 {
+			wantC, wantLD = allowedCFlags, allowedLDFlags
+		}
+		if !slices.Equal(p.CgoCFLAGS, wantC) || !slices.Equal(p.CgoLDFLAGS, wantLD) {
+			out = append(out, fmt.Sprintf("%s: cgo CFLAGS %q and LDFLAGS %q; want %q and %q", p.Dir, p.CgoCFLAGS, p.CgoLDFLAGS, wantC, wantLD))
+		}
+		if len(p.CgoCPPFLAGS)+len(p.CgoCXXFLAGS)+len(p.CgoFFLAGS)+len(p.CgoPkgConfig) > 0 {
+			out = append(out, p.Dir+": cgo CPPFLAGS, CXXFLAGS, FFLAGS and pkg-config must be empty")
+		}
+	}
+	if ours == 0 {
+		out = append(out, "go list reported no package of this module")
+	}
+	return out
+}
+
+// goList runs `go list -e -deps -json ./...` at root and returns every package, with the Dir of
+// this module's packages made relative to root. -deps includes any package of the module that
+// is built only as a dependency.
+func goList(t *testing.T, root string) []listedPackage {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-e", "-deps", "-json", "./...")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	b, err := cmd.Output()
+	require.NoError(t, err, "go list")
+	var pkgs []listedPackage
+	dec := json.NewDecoder(bytes.NewReader(b))
+	for dec.More() {
+		var p listedPackage
+		require.NoError(t, dec.Decode(&p))
+		if p.Module != nil && p.Module.Main {
+			rel, err := filepath.Rel(root, p.Dir)
+			require.NoError(t, err)
+			p.Dir = filepath.ToSlash(rel)
+		}
+		pkgs = append(pkgs, p)
+	}
+	return pkgs
+}
+
 // sourceFiles returns every non-test Go, C, C++, Objective-C, header and assembly file under root,
 // relative to it. Directories whose name starts with "." (tool state and
-// untracked scratch areas such as spike code) and docs/ are skipped.
+// untracked scratch areas such as spike code) are skipped; Go cannot build them.
 func sourceFiles(t *testing.T, root string) []string {
 	t.Helper()
 	var files []string
@@ -515,7 +626,7 @@ func sourceFiles(t *testing.T, root string) []string {
 		}
 		rel, _ := filepath.Rel(root, path)
 		if d.IsDir() {
-			if path != root && (strings.HasPrefix(d.Name(), ".") || rel == "docs") {
+			if path != root && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -697,6 +808,11 @@ func TestNoForbiddenAPIs(t *testing.T) {
 		all[filepath.ToSlash(rel)] = string(b)
 		bad = append(bad, violations(filepath.ToSlash(rel), string(b))...)
 	}
+	scanned := map[string]bool{}
+	for rel := range all {
+		scanned[rel] = true
+	}
+	bad = append(bad, goListViolations(goList(t, root), scanned)...)
 	require.Empty(t, bad)
 	require.Empty(t, required(all))
 }

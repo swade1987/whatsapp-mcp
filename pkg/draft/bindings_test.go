@@ -187,6 +187,11 @@ func TestCgoPreambleRules(t *testing.T) {
 		"an include continued":        `#include <stdlib.h> \\`,
 		"an include of a quoted path": `#include "../x/evil.c"`,
 		"a cgo flag continued into C": `#cgo CFLAGS: -Wall \\`,
+		"a prebuilt library linked":   "#cgo LDFLAGS: -L/tmp -lsneak",
+		"a header forced in":          "#cgo CFLAGS: -include evil.h",
+		"a flag added to CFLAGS":      "#cgo CFLAGS: -Wall -DX=1",
+		"a cgo line for one OS":       "#cgo darwin CFLAGS: -Wall",
+		"a CPPFLAGS line":             "#cgo CPPFLAGS: -DX",
 	} {
 		assert.NotEmpty(t, allViolations(preamble(include, include+"\n"+extra)), name)
 	}
@@ -292,4 +297,48 @@ func (r redirect) ScrollRowIntoView(name string) error { return r.UI.PressChatRo
 	f["pkg/draft/draft.go"] = "package draft\n\ntype UI interface{ ScrollRowIntoView(string) error }\n\n" +
 		"func use(u UI) error { return u.ScrollRowIntoView(\"x\") }\n"
 	assert.Empty(t, allViolations(f), "naming the method in an interface and calling it outside ax is allowed")
+}
+
+// TestGoListRules: whatever the Go toolchain compiles must have been read by the scan, and cgo
+// may be given only the two allowed flag lines, so neither an unscanned directory nor a linker
+// or compiler flag can bring in code the scan never saw.
+func TestGoListRules(t *testing.T) {
+	scanned := map[string]bool{"pkg/draft/ax/ax.go": true, "pkg/draft/ax/ax_darwin.c": true, "pkg/draft/ax/ax_darwin.h": true,
+		"pkg/draft/draft.go": true}
+	ax := func() listedPackage {
+		return listedPackage{Dir: "pkg/draft/ax", Module: &listedModule{Main: true}, CgoFiles: []string{"ax.go"},
+			CFiles: []string{"ax_darwin.c"}, HFiles: []string{"ax_darwin.h"},
+			CgoCFLAGS: allowedCFlags, CgoLDFLAGS: allowedLDFlags}
+	}
+	draft := listedPackage{Dir: "pkg/draft", Module: &listedModule{Main: true}, GoFiles: []string{"draft.go"}}
+	assert.Empty(t, goListViolations([]listedPackage{ax(), draft}, scanned))
+
+	zz := listedPackage{Dir: "docs/zz", Module: &listedModule{Main: true}, CgoFiles: []string{"zz.go"}, CFiles: []string{"zz.c"},
+		CgoCFLAGS: allowedCFlags, CgoLDFLAGS: allowedLDFlags}
+	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), draft, zz}, scanned), "a cgo package the scan did not read")
+	for name, edit := range map[string]func(*listedPackage){
+		"a .syso object":            func(p *listedPackage) { p.SysoFiles = []string{"x.syso"} },
+		"a C++ file":                func(p *listedPackage) { p.CXXFiles = []string{"x.cpp"} },
+		"an assembly file":          func(p *listedPackage) { p.SFiles = []string{"x.s"} },
+		"a file left out by a tag":  func(p *listedPackage) { p.IgnoredOtherFiles = []string{"x_linux.c"} },
+		"a Go file left out by tag": func(p *listedPackage) { p.IgnoredGoFiles = []string{"x_linux.go"} },
+		"-L and -l in LDFLAGS":      func(p *listedPackage) { p.CgoLDFLAGS = append(slices.Clone(allowedLDFlags), "-L/tmp", "-lsneak") },
+		"-include in CFLAGS":        func(p *listedPackage) { p.CgoCFLAGS = []string{"-Wall", "-include", "evil.h"} },
+		"no CFLAGS":                 func(p *listedPackage) { p.CgoCFLAGS = nil },
+		"CPPFLAGS":                  func(p *listedPackage) { p.CgoCPPFLAGS = []string{"-DCPP"} },
+		"CXXFLAGS":                  func(p *listedPackage) { p.CgoCXXFLAGS = []string{"-DCXX"} },
+		"FFLAGS":                    func(p *listedPackage) { p.CgoFFLAGS = []string{"-DF"} },
+		"pkg-config":                func(p *listedPackage) { p.CgoPkgConfig = []string{"sneak"} },
+		"a load error":              func(p *listedPackage) { p.Error = &listedError{Err: "broken"} },
+	} {
+		p := ax()
+		edit(&p)
+		assert.NotEmpty(t, goListViolations([]listedPackage{p, draft}, scanned), name)
+	}
+	flags := draft
+	flags.CgoLDFLAGS = []string{"-lsneak"}
+	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), flags}, scanned), "flags on a package without cgo files")
+	dep := listedPackage{Dir: "/elsewhere/dep", CgoFiles: []string{"dep.go"}, CgoLDFLAGS: []string{"-lz"}}
+	assert.Empty(t, goListViolations([]listedPackage{ax(), draft, dep}, scanned), "packages outside this module are not this scan's")
+	assert.NotEmpty(t, goListViolations(nil, scanned), "go list reporting nothing is a failure, not a pass")
 }
