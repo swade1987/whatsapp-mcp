@@ -3,13 +3,15 @@ initialise:
 	pre-commit install --install-hooks
 	pre-commit run -a
 
+# Builds the release archives into dist/ the way the release-snapshot check does, without signing
+# or publishing.
 build:
-	goreleaser --clean --snapshot --skip sign
+	goreleaser release --snapshot --clean --skip=sign,publish
 
 BIN_DIR := $(or $(shell go env GOBIN),$(shell go env GOPATH)/bin)
 
 # Stamp a local install with the version it was built from, the way goreleaser stamps a release
-# (.goreleaser.yaml); without these ldflags the binary reports the placeholder in pkg/common.
+# (.goreleaser.yml); without these ldflags the binary reports the placeholder in pkg/common.
 MODULE = $(shell go list -m)
 GIT_SUMMARY = $(shell git describe --tags --always --dirty)
 GIT_TAG = $(shell git describe --tags --abbrev=0 2>/dev/null)
