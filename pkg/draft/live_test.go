@@ -65,11 +65,11 @@ func TestLiveDraftOwnChat(t *testing.T) {
 		v, err := app.ComposerValue()
 		require.NoError(t, err)
 		if v != "" {
-			t.Skip("chat 66's message box has text; not touching it")
+			t.Skipf("chat %d's message box has text; not touching it", liveChatID)
 		}
 	}
 
-	// Clear the draft afterwards, but only while chat 66 is open and its box
+	// Clear the draft afterwards, but only while the live-test chat is open and its box
 	// holds exactly the test text, so nothing else can be erased.
 	t.Cleanup(func() {
 		title, err := app.ChatTitle()
