@@ -31,9 +31,9 @@ body:
     id: solution
     attributes:
       label: Proposed solution
-      description: How you would like it to work.
+      description: How you would like it to work, if you have an idea. Leave it empty if you only want to describe the problem.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: alternatives
     attributes:
