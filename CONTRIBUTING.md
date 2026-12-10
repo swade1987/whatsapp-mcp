@@ -30,6 +30,8 @@ go install golang.org/x/tools/cmd/goimports@latest
 make initialise
 ```
 
+`go install` puts `goimports` in `$(go env GOPATH)/bin`, which must be on your `PATH` for the hooks to find it.
+
 `make initialise` installs [pre-commit](https://pre-commit.com) through Homebrew if it is missing, installs the git hooks, and runs every hook once against the whole tree. The hooks (`.pre-commit-config.yaml`) run `go fmt`, `goimports`, `go mod tidy`, `go build`, the unit tests and golangci-lint before each commit, and check the commit message format. CI runs golangci-lint at the version pinned in `.github/workflows/golangci-lint.yml`; use the same major version locally.
 
 To build and install your working copy with its version stamped in:
@@ -53,7 +55,7 @@ The unit tests use fixture data and temporary directories. They do not read your
 
 ### Live tests
 
-A few tests run against the real WhatsApp app and its data on your machine. They skip unless you set `WAMCP_LIVE=1`, so a plain `go test ./...` never runs them. The process running them (usually your terminal) needs the same macOS permissions as whatsapp-mcp itself: access to WhatsApp's data for the read tests, and Accessibility for the tests that talk to the app.
+A few tests run against the real WhatsApp app and its data on your machine. They skip unless you set `WAMCP_LIVE=1`, so a plain `go test ./...` never runs them. The app you run them from (usually your terminal) needs Full Disk Access to read WhatsApp's data, and Accessibility for the tests in `pkg/draft` and `pkg/draft/ax`, which talk to the WhatsApp app. Grant both in System Settings > Privacy & Security; [docs/configuration.md](docs/configuration.md) explains each permission.
 
 | Test | Package | What it does |
 |---|---|---|
@@ -90,7 +92,7 @@ Every commit must carry a `Signed-off-by` line, which certifies that you wrote t
 git commit -s -m "fix(draft): refuse when the message box already has text"
 ```
 
-A pull request with an unsigned commit is not merged. To fix commits you already made on your branch:
+The required `DCO` check fails any pull request with an unsigned commit. To fix commits you already made on your branch:
 
 ```sh
 git rebase --signoff origin/main
@@ -106,7 +108,7 @@ Pull requests
 - Never put personal data in tests, fixtures, logs or screenshots: no real message text, contact names or phone numbers. Use made-up values.
 - Fill in the pull request template, including how you verified the change.
 
-CI runs the tests and `go vet` on macOS, golangci-lint, and the commit and title checks. A maintainer reviews every pull request before it is merged.
+CI runs the tests and `go vet` on macOS, golangci-lint, the DCO check, and the commit and title checks. A maintainer reviews every pull request before it is merged.
 
 Releases
 --------
