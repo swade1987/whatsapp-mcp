@@ -52,7 +52,7 @@ var restrictedCalls = []struct {
 	homes map[string]map[string]int
 }{
 	{"AXUIElementPerformAction", performCall, map[string]map[string]int{
-		"kAXPressAction":              {"wa_press_row": 1, "wa_press_archived": 1},
+		"kAXPressAction":              {"wa_press_row": 1, "wa_press_archived": 1, "wa_press_archived_back": 1},
 		"WA_SCROLL_TO_VISIBLE_ACTION": {"wa_scroll_row": 1},
 	}},
 	{"AXUIElementSetAttributeValue", setCall, map[string]map[string]int{
@@ -65,10 +65,11 @@ var restrictedCalls = []struct {
 // their definition in ax_darwin.c and their prototype in ax_darwin.h, so no C
 // code calls them and Go reaches each through its own method alone.
 var goBindings = map[string]string{
-	"wa_press_row":      "PressChatRow",
-	"wa_press_archived": "PressArchived",
-	"wa_scroll_row":     opScroll,
-	"wa_set_value":      opSet,
+	"wa_press_row":           "PressChatRow",
+	"wa_press_archived":      "PressArchived",
+	"wa_press_archived_back": "PressArchivedBack",
+	"wa_scroll_row":          opScroll,
+	"wa_set_value":           opSet,
 }
 
 const (
@@ -263,7 +264,7 @@ func homes(call, constant string) map[string]int {
 }
 
 // boundName matches any of the bound C function names as a whole word.
-var boundName = regexp.MustCompile(`\b(wa_press_row|wa_press_archived|wa_scroll_row|wa_set_value)\b`)
+var boundName = regexp.MustCompile(`\b(wa_press_row|wa_press_archived|wa_press_archived_back|wa_scroll_row|wa_set_value)\b`)
 
 // Kinds of use of a bound name in C.
 const (

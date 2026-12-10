@@ -105,7 +105,7 @@ type fakeApp struct {
 	scrollLimit int
 	scrolls     int
 	fatal       func(format string, args ...any)
-	backTitle    string // the chat the Archived list's Back button switches to, if any
+	backTitle   string // the chat the Archived list's Back button switches to, if any
 }
 
 func (a *fakeApp) record(ui int, op, arg string) error {
@@ -1292,4 +1292,25 @@ func TestBackThatSwitchesChatsIsCaught(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not open")
 	assert.False(t, h.app.called("SetComposerValue"))
+}
+
+// TestArchivedListScrolledBackBeforeGoingBack: a chat reached by opening Archived and scrolling
+// that list has the list scrolled back while it is still showing, and only then is Back pressed.
+// The other order would scroll the main chat list instead.
+func TestArchivedListScrolledBackBeforeGoingBack(t *testing.T) {
+	h := newHarness(t)
+	h.app.archRows = longList(25, nameOldGroup)
+	h.app.shown = 8
+	out, err := h.draft(idOldGroup, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	ops := h.app.ops()
+	ip, ib := indexOf(ops, opPress), indexOf(ops, "PressArchivedBack")
+	require.GreaterOrEqual(t, ib, 0, "Back was not pressed: %v", ops)
+	assert.Less(t, ip, lastIndexOf(ops, opScroll), "the list is scrolled back after the row press")
+	assert.Less(t, lastIndexOf(ops, opScroll), ib, "every scroll back comes before Back")
+	assert.Less(t, ip, ib, "Back after the row: %v", ops)
+	assert.Equal(t, 0, h.app.archOff, "the archived list is scrolled back")
+	assert.Equal(t, 0, h.app.mainOff, "the main list is not scrolled")
+	assert.False(t, h.app.archived, "the main chat list is showing again")
 }

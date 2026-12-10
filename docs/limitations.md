@@ -52,11 +52,11 @@ When WhatsApp is the frontmost app and you have used the keyboard or mouse in th
 
 Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen. Drafting scrolls the list to find the row, then scrolls it back. This scrolling is not yet verified on real WhatsApp: whether the list moves, and whether it can raise WhatsApp's window, have not been measured. It gives up after 100 scrolls, and stops if you start using WhatsApp while it scrolls. For a chat further down than that, open or pin it, then ask again.
 
-On the WhatsApp version measured so far, the Archived list is a different container from the chat list, so this scrolling cannot yet reach an archived chat whose row is below the fold. Tracked in [#39](https://github.com/swade1987/whatsapp-mcp/issues/39).
+An archived chat is looked for the same way in the Archived list, which drafting opens first. Scrolling the Archived list has not been measured on real WhatsApp either.
 
 ### Going back from the Archived list is best effort
 
-To reach an archived chat without a phone number, drafting opens the Archived list, presses the chat's row, then presses the list's Back button to return to the main chat list. If that Back button cannot be found or pressed, the draft is still placed and checked, and WhatsApp is left on the Archived list; press Back yourself. Only archived rows on screen can be reached, as for the main chat list.
+To reach an archived chat without a phone number, drafting opens the Archived list, presses the chat's row, then presses the list's Back button to return to the main chat list. If the Archived list was scrolled to find the row, it is scrolled back first. If the Back button cannot be found or pressed, the draft is still placed and checked, and WhatsApp is left on the Archived list; press Back yourself.
 
 ### Archived chats need WhatsApp in English
 

@@ -276,14 +276,15 @@ func (a *App) PressChatRow(name string) error {
 }
 
 // ScrollRowIntoView asks WhatsApp to scroll the visible chat row whose
-// AXDescription equals name exactly fully into view (AXScrollToVisible). It
+// AXDescription equals name exactly, in the list of chats showing (see
+// chatList), fully into view (AXScrollToVisible). It
 // opens nothing. Asked of a row partly cut off at an edge of the list, it is
 // expected to move the list on by about one row (unmeasured), which brings
 // the next row into view.
 // It returns ErrNotFound if no visible row matches; if more than one does, the
 // first is used.
 func (a *App) ScrollRowIntoView(name string) error {
-	list, err := a.find(idChatList)
+	list, err := a.chatList()
 	if err != nil {
 		return err
 	}
