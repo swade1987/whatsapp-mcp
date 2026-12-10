@@ -101,7 +101,7 @@ func openTemp(t *testing.T) *Backup {
 
 func insertMinimal(t *testing.T, b *Backup, text any) {
 	t.Helper()
-	if _, err := b.exec(`INSERT INTO chats (chat_id, jid, type, archived, first_seen_at, updated_at) 
+	if _, err := b.exec(`INSERT INTO chats (chat_id, jid, type, archived, first_seen_at, updated_at)
 		VALUES (1,'j','individual',0,'T0','T0')`); err != nil {
 		t.Fatal(err)
 	}

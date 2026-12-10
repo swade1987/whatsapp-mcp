@@ -21,10 +21,10 @@ func fakeLsappinfo(front, info string, frontErr, infoErr error, calls *[]string)
 	}
 }
 
-const sampleInfo = `[ NULL ]  ASN:0x0-0x257257: (in front) 
-    bundleID="com.example.terminal"
-    bundle path=[ NULL ] 
-`
+// sampleInfo has the shape of `lsappinfo info` output, including the trailing spaces it prints on two lines.
+const sampleInfo = "[ NULL ]  ASN:0x0-0x257257: (in front) \n" +
+	"    bundleID=\"com.example.terminal\"\n" +
+	"    bundle path=[ NULL ] \n"
 
 func TestActiveBundleID(t *testing.T) {
 	var calls []string
