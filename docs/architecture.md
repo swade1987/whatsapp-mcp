@@ -1,7 +1,7 @@
 Architecture
 ============
 
-whatsapp-mcp is one Go binary for macOS with two commands. `whatsapp-mcp serve` is the MCP server your MCP client starts and talks to over stdin and stdout. `whatsapp-mcp backup` copies WhatsApp's messages into a private database, and an hourly launchd job runs it through a small launcher program. This page shows how the pieces fit, what `draft_message` checks before it touches WhatsApp, and where each file lives on disk.
+whatsapp-mcp is one Go binary for macOS with commands such as `serve` and `backup`. `whatsapp-mcp serve` is the MCP server your MCP client starts and talks to over stdin and stdout. `whatsapp-mcp backup` copies WhatsApp's messages into a private database, and an hourly launchd job runs it through a small launcher program. This page shows how the pieces fit, what `draft_message` checks before it touches WhatsApp, and where each file lives on disk.
 
 For the reasoning behind these choices, see [design.md](design.md). For the guarantees they add up to, see [safety.md](safety.md).
 
@@ -57,7 +57,7 @@ flowchart LR
 | Component | What it does |
 |---|---|
 | `pkg/commands/serve` | Defines the five MCP tools (`list_chats`, `read_chat`, `search_messages`, `find_contact`, `draft_message`) and the instructions the server sends to the client. See `tools.go`. |
-| `pkg/store` | Opens WhatsApp's `ChatStorage.sqlite` and `ContactsV2.sqlite` read-only and answers every query. Lists only the chats WhatsApp's own chat list shows (status sessions and broadcasts are left out). |
+| `pkg/store` | Opens WhatsApp's `ChatStorage.sqlite` and `ContactsV2.sqlite` read-only and answers every query. `list_chats` and `find_contact` show only the chats WhatsApp's own chat list shows (status sessions and broadcasts are left out). |
 | `pkg/transcribe` | Turns voice notes into text with ffmpeg and whisper.cpp on your Mac, and caches each transcript so a note is transcribed once. |
 | `pkg/draft` | The drafting procedure: every refusal check, the cross-process lock, navigation, and read-back verification. |
 | `pkg/draft/ax` | The cgo layer over the macOS Accessibility API. It reads element attributes, presses chat-list rows, and sets the message box's value. Nothing else. |
@@ -173,7 +173,7 @@ flowchart TD
 
     launchd --> launcher
     launcher -- "spawns as a child,<br/>which inherits the grant" --> cmd
-    cmd -- "read-only snapshot" --> src
+    cmd -- "read-only" --> src
     cmd -- "one IMMEDIATE transaction:<br/>upsert chats and messages,<br/>mark missing rows gone" --> bk
     cmd --> tr
     tr --> cache
@@ -183,10 +183,10 @@ flowchart TD
 
 In order, one run:
 
-1. launchd starts `whatsapp-mcp-backup`. The launcher takes no arguments and no environment; the path of `whatsapp-mcp` is fixed when the launcher is built (`cmd/whatsapp-mcp-backup/main.go`).
+1. launchd starts `whatsapp-mcp-backup`. The launcher reads no arguments or environment of its own; the path of `whatsapp-mcp` is fixed when the launcher is built (`cmd/whatsapp-mcp-backup/main.go`). The child it starts inherits the environment launchd sets, including the `PATH` from the job's plist.
 2. The launcher spawns `whatsapp-mcp backup` as a child, rather than replacing itself with it, so the child runs under the launcher's Full Disk Access grant.
 3. `backup` opens WhatsApp's databases read-only. If Full Disk Access is missing, it records a `failed` run naming the launcher and the System Settings pane, and exits non-zero.
-4. Inside one write transaction, it upserts every chat and message, saves the old text of any edited message to `message_text_history`, and marks rows WhatsApp no longer has with `gone_from_source_at`. Nothing is deleted; triggers abort any `DELETE`. On any error the transaction rolls back.
+4. Inside one write transaction, it upserts every chat and message, saves the old text of any edited message to `message_text_history`, and marks rows WhatsApp no longer has with `gone_from_source_at`. Nothing is deleted; triggers abort any `DELETE` on the `chats` and `messages` tables. On any error the transaction rolls back.
 5. After the copy commits, it transcribes up to 20 voice notes that have no transcript yet, sharing the cache with `serve`. A transcription failure is logged and never fails the run.
 6. It records counts in `backup_runs` and writes a log line to `backup.log`.
 
