@@ -26,7 +26,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: echo "private=$(gh api "repos/${REPO}" --jq .private)" >> "$GITHUB_OUTPUT"
+        # Fails the step, rather than skipping work below, if the visibility cannot be read.
+        run: |
+          private="$(gh api "repos/${REPO}" --jq .private)"
+          case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
+          echo "private=$private" | tee -a "$GITHUB_OUTPUT"
       - name: Review dependency changes
         if: steps.visibility.outputs.private == 'false'
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
