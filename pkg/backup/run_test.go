@@ -471,3 +471,88 @@ func TestDiscardedConnLeavesNoOpenTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A run that was killed (a second Ctrl-C, a crash) never finishes its backup_runs row. The next run
+// closes it as failed, so `running` only ever means a run in progress.
+func TestRunMarksAbandonedRunsInterrupted(t *testing.T) {
+	dir := storetest.Build(t)
+	b := openTemp(t)
+	if _, err := b.exec(`INSERT INTO backup_runs (started_at, finished_at, status, error, version) VALUES
+		('2026-01-01T00:00:00Z', NULL, 'running', NULL, 'old'),
+		('2026-01-01T01:00:00Z', '2026-01-01T01:01:00Z', 'ok', NULL, 'kept-ok'),
+		('2026-01-01T02:00:00Z', '2026-01-01T02:01:00Z', 'failed', 'boom', 'kept-failed')`); err != nil {
+		t.Fatal(err)
+	}
+	finishedRuns := b.snapshot(t, "backup_runs WHERE status <> 'running'")
+	if n := strings.Count(finishedRuns, "\n"); n != 2 {
+		t.Fatalf("seeded %d finished runs, want 2", n)
+	}
+	rep := runOnce(t, b, dir, nil)
+
+	if got := b.snapshot(t, "backup_runs WHERE version LIKE 'kept-%'"); got != finishedRuns {
+		t.Errorf("finished runs changed:\n%s\nwant:\n%s", got, finishedRuns)
+	}
+
+	var status string
+	var msg, finished sql.NullString
+	if err := b.row(t, `SELECT status, error, finished_at FROM backup_runs WHERE version = 'old'`).Scan(&status, &msg, &finished); err != nil {
+		t.Fatal(err)
+	}
+	if status != runFailed || msg.String != "interrupted" || !finished.Valid {
+		t.Errorf("abandoned run = %q %v %v, want failed, interrupted, a finish time", status, msg, finished)
+	}
+	if err := b.row(t, `SELECT status, error FROM backup_runs WHERE run_id = ?`, rep.RunID).Scan(&status, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if status != runOK || msg.Valid {
+		t.Errorf("this run = %q %v, want ok and no error", status, msg)
+	}
+}
+
+// overlappingTranscriber starts a second backup of the same file while the first is transcribing,
+// as an hourly run might while a manual one is still going.
+type overlappingTranscriber struct {
+	t         *testing.T
+	path, src string
+}
+
+func (o overlappingTranscriber) Annotate(_ context.Context, _ []store.Message) map[int64]transcribe.Result {
+	second, err := Open(o.path)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer func() { _ = second.Close() }()
+	runOnce(o.t, second, o.src, nil)
+	return nil
+}
+
+// The second run closes the first one's row as interrupted, but the first then finishes: its row
+// must end up ok with no error left over.
+func TestOverlappingRunStillFinishesOK(t *testing.T) {
+	dir := storetest.Build(t)
+	path := filepath.Join(t.TempDir(), "backup.sqlite")
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	rep := runOnce(t, b, dir, overlappingTranscriber{t: t, path: path, src: dir})
+
+	var status string
+	var msg sql.NullString
+	if err := b.row(t, `SELECT status, error FROM backup_runs WHERE run_id = ?`, rep.RunID).Scan(&status, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if status != runOK || msg.Valid {
+		t.Errorf("first run = %q %v, want ok and no error", status, msg)
+	}
+	if n := b.count(t, `SELECT count(*) FROM backup_runs WHERE status = 'ok'`); n != 2 {
+		t.Errorf("ok runs = %d, want 2", n)
+	}
+}
+
+// backup_runs.status values.
+const (
+	runOK     = "ok"
+	runFailed = "failed"
+)
