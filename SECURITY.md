@@ -60,7 +60,7 @@ Out of scope:
 - another process running as you reading the backup or transcripts in `~/Library/Application Support/whatsapp-mcp/`; macOS trusts processes running as the same user everywhere outside locations it protects with privacy permissions, and that directory is not one of them
 - the documented behaviour in [docs/limitations.md](docs/limitations.md), unless you can show it is exploitable
 
-The backup holds your message history in a plain SQLite database, protected only by your macOS user account and FileVault.
+The backup holds your message history in a plain SQLite database, protected only by your macOS user account and FileVault, if you have it turned on.
 
 [docs/safety.md](docs/safety.md) describes the protections whatsapp-mcp is meant to provide. A way around any of them is in scope.
 
