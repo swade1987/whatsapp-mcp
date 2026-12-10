@@ -219,12 +219,10 @@ func holdLock(t *testing.T, path string) {
 }
 
 // interruptTwice sends SIGINT, checks the command is still running (held up by holdLock), then sends
-// SIGINT again and returns the exit status.
+// SIGINT again and returns the exit status. Call it once the command is waiting for the lock, which
+// is after it has installed its signal handling.
 func interruptTwice(t *testing.T, cmd *exec.Cmd, done <-chan struct{}) int {
 	t.Helper()
-	// Give the command time to install its signal handling and reach the lock; a signal before
-	// that would kill it outright, which fails the test rather than passing it.
-	time.Sleep(time.Second)
 	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
 	select {
 	case <-done:
@@ -244,6 +242,10 @@ func TestBackupExitsOnASecondInterrupt(t *testing.T) {
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	done := start(t, cmd)
 
+	// backup creates its lock file after installing its signal handling and before opening the
+	// backup database.
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(state, "backup.sqlite.lock")); return err == nil },
+		20*time.Second, 20*time.Millisecond, "backup never created its lock file")
 	require.Equal(t, 130, interruptTwice(t, cmd, done))
 }
 
@@ -256,5 +258,11 @@ func TestServeExitsOnASecondInterrupt(t *testing.T) {
 	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 	done := start(t, cmd)
 
+	// serve opens the transcript cache after installing its signal handling, and keeps it open
+	// while it waits for the lock.
+	require.Eventually(t, func() bool {
+		out, err := exec.CommandContext(context.Background(), "lsof", "-p", strconv.Itoa(cmd.Process.Pid), "-Fn").Output() //nolint:gosec // a PID
+		return err == nil && strings.Contains(string(out), "/transcripts.sqlite\n")
+	}, 20*time.Second, 20*time.Millisecond, "serve never opened transcripts.sqlite")
 	require.Equal(t, 130, interruptTwice(t, cmd, done))
 }
