@@ -273,13 +273,96 @@ func goBindingUses(src string) (map[string][]string, error) {
 		})
 	}
 	for _, d := range f.Decls {
-		if fd, ok := d.(*ast.FuncDecl); ok {
-			record(fd, fd.Name.Name)
-		} else {
+		switch fd, ok := d.(*ast.FuncDecl); {
+		case !ok:
 			record(d, "")
+		case isAppMethod(fd):
+			record(fd, fd.Name.Name)
+		default:
+			record(fd, "func "+fd.Name.Name+" (not an *App method)")
 		}
 	}
 	return uses, nil
+}
+
+// isAppMethod reports whether fd is a method with a pointer receiver of type App.
+func isAppMethod(fd *ast.FuncDecl) bool {
+	if fd.Recv == nil || len(fd.Recv.List) != 1 {
+		return false
+	}
+	star, ok := fd.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	id, ok := star.X.(*ast.Ident)
+	return ok && id.Name == "App"
+}
+
+// Lines a cgo preamble may hold. Anything else there is C that no C rule would see, because
+// comments are blanked before the rules run.
+var (
+	cgoLine     = regexp.MustCompile(`^#cgo\s+(CFLAGS|LDFLAGS):[\w ./=-]*$`)
+	includeLine = regexp.MustCompile(`^#include\s+(<[\w/.]+\.h>|"ax_darwin\.h")$`)
+)
+
+// preambleViolations reports each line of a cgo preamble (the comment above import "C") that is
+// not a #cgo flag line or an #include of a system header or ax_darwin.h.
+func preambleViolations(rel string, f *ast.File) []string {
+	var out []string
+	check := func(g *ast.CommentGroup) {
+		if g == nil {
+			return
+		}
+		for _, c := range g.List {
+			body := strings.TrimPrefix(c.Text, "//")
+			if strings.HasPrefix(c.Text, "/*") {
+				body = strings.TrimSuffix(strings.TrimPrefix(c.Text, "/*"), "*/")
+			}
+			for _, line := range strings.Split(body, "\n") {
+				line = strings.TrimSpace(line)
+				if line != "" && !cgoLine.MatchString(line) && !includeLine.MatchString(line) {
+					out = append(out, fmt.Sprintf("%s: cgo preamble may hold only #cgo and #include lines, found %q", rel, line))
+				}
+			}
+		}
+	}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.IMPORT {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			if is, ok := spec.(*ast.ImportSpec); ok && is.Path.Value == `"C"` {
+				check(is.Doc)
+				if !gd.Lparen.IsValid() {
+					check(gd.Doc)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// boundMethods are the methods that call a bound C function. No code in package ax may name
+// one, so one bound method cannot reach another.
+var boundMethods = func() map[string]bool {
+	m := map[string]bool{}
+	for _, method := range goBindings {
+		m[method] = true
+	}
+	return m
+}()
+
+// methodUseViolations reports each use of a bound method (a call or a method value) in pkg/draft/ax.
+func methodUseViolations(rel string, f *ast.File) []string {
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && boundMethods[sel.Sel.Name] {
+			out = append(out, fmt.Sprintf("%s: uses %s; no code in %s may call a bound method", rel, sel.Sel.Name, axDir))
+		}
+		return true
+	})
+	return out
 }
 
 // required describes each call site, definition, prototype or Go binding that
@@ -428,7 +511,7 @@ func violations(rel, text string) []string {
 		out = append(out, cViolations(rel, code)...)
 	}
 	if filepath.Ext(rel) == ".go" {
-		out = append(out, goViolations(rel, code)...)
+		out = append(out, goViolations(rel, text, code)...)
 	}
 	return out
 }
@@ -503,7 +586,7 @@ func preprocessorViolations(rel, code string) []string {
 
 // goViolations applies the binding rule to a Go file: each bound C function is
 // named only by its own method in package ax, once.
-func goViolations(rel, code string) []string {
+func goViolations(rel, text, code string) []string {
 	uses, err := goBindingUses(code)
 	if err != nil {
 		return []string{rel + ": cannot parse: " + err.Error()}
@@ -511,10 +594,19 @@ func goViolations(rel, code string) []string {
 	var out []string
 	for name, fns := range uses {
 		for i, fn := range fns {
-			if !inAx(rel) || fn != goBindings[name] || i > 0 {
-				out = append(out, fmt.Sprintf("%s: C.%s used in %q; only %s in %s may call it, once", rel, name, fn, goBindings[name], axDir))
+			if rel != axGoFile || fn != goBindings[name] || i > 0 {
+				out = append(out, fmt.Sprintf("%s: C.%s used in %q; only the *App method %s in %s may call it, once",
+					rel, name, fn, goBindings[name], axGoFile))
 			}
 		}
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "", text, parser.ParseComments)
+	if err != nil {
+		return append(out, rel+": cannot parse: "+err.Error())
+	}
+	out = append(out, preambleViolations(rel, f)...)
+	if inAx(rel) {
+		out = append(out, methodUseViolations(rel, f)...)
 	}
 	return out
 }

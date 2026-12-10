@@ -3,6 +3,7 @@ package draft
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -10,6 +11,14 @@ import (
 // the files the rules cover; the tests change one thing at a time.
 const (
 	plantedGo = `package ax
+
+/*
+#cgo CFLAGS: -Wall
+#cgo LDFLAGS: -framework ApplicationServices -framework CoreFoundation
+#include <stdlib.h>
+#include "ax_darwin.h"
+*/
+import "C"
 
 func (a *App) PressChatRow(name string) error     { return toError(C.wa_press_row(list, cs)) }
 func (a *App) PressArchived() error               { return toError(C.wa_press_archived(list)) }
@@ -154,4 +163,72 @@ func TestCommentsAreNotCode(t *testing.T) {
 	require.Equal(t, "  \n\n  ", stripComments("/*\n\n*/"), "newlines kept")
 	require.NotEmpty(t, violations(axC, `const char *u = "http://x"; AXUIElementPerformAction(el, kAXShowMenuAction);`),
 		"code after a string holding //")
+}
+
+// TestCgoPreambleRules: the comment above import "C" is C that cgo compiles, so it may hold only
+// #cgo and #include lines. Code hidden there would otherwise escape every C rule, because
+// comments are blanked before the Go rules run.
+func TestCgoPreambleRules(t *testing.T) {
+	preamble := func(from, to string) map[string]string {
+		f := planted()
+		f[axGo] = replaceOnce(t, f[axGo], from, to)
+		return f
+	}
+	const include = `#include "ax_darwin.h"`
+	for name, extra := range map[string]string{
+		"a static press helper": "static int sneak(AXUIElementRef e) { return AXUIElementPerformAction(e, kAXPressAction); }",
+		"bringing WhatsApp forward": "static void front(AXUIElementRef app) {\n" +
+			"\tAXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);\n}",
+		"a macro":                     "#define N 1",
+		"a declaration":               "static int n;",
+		"code after an include":       `#include <stdlib.h> static int n;`,
+		"an include continued":        `#include <stdlib.h> \\`,
+		"an include of a quoted path": `#include "../x/evil.c"`,
+		"a cgo flag continued into C": `#cgo CFLAGS: -Wall \\`,
+	} {
+		assert.NotEmpty(t, allViolations(preamble(include, include+"\n"+extra)), name)
+	}
+
+	line := func(src string) map[string]string {
+		f := planted()
+		f["pkg/draft/ax/other.go"] = src
+		return f
+	}
+	assert.NotEmpty(t, allViolations(line("package ax\n\n// static int n;\nimport \"C\"\n")), "a // preamble")
+	assert.NotEmpty(t, allViolations(line("package ax\n\nimport (\n\t// static int n;\n\t\"C\"\n)\n")),
+		"a preamble inside an import group")
+	assert.NotEmpty(t, allViolations(line("package ax\n\n/*\n#include <stdlib.h>\n*/\n/* static int n; */\nimport \"C\"\n")),
+		"a second comment in the preamble")
+	assert.NotEmpty(t, allViolations(map[string]string{"pkg/other/x.go": "package other\n\n// static int n;\nimport \"C\"\n"}),
+		"a preamble outside pkg/draft/ax")
+	assert.Empty(t, allViolations(line("package ax\n\n// #include <stdlib.h>\nimport \"C\"\n")), "a // preamble of includes")
+}
+
+// TestGoMethodRules: a bound method cannot reach another bound method, and each C call is made
+// from an *App method declared in ax.go, so no other function or file can stand in for one.
+func TestGoMethodRules(t *testing.T) {
+	swap := func(from, to string) map[string]string {
+		f := planted()
+		f[axGo] = replaceOnce(t, f[axGo], from, to)
+		return f
+	}
+	assert.NotEmpty(t, allViolations(swap("{ return toError(C.wa_scroll_row(list, cs)) }",
+		"{ _ = C.wa_scroll_row(list, cs); return a.PressChatRow(name) }")), "the scroll calling the press method")
+	assert.NotEmpty(t, allViolations(swap("{ return toError(C.wa_set_value(el, cs, n)) }",
+		"{ f := a.PressArchived; _ = f; return toError(C.wa_set_value(el, cs, n)) }")), "a method value")
+	for _, m := range []string{"PressChatRow", "PressArchived", "ScrollRowIntoView", "SetComposerValue"} {
+		f := planted()
+		f["pkg/draft/ax/other.go"] = "package ax\n\nfunc use(a *App) { _ = a." + m + " }\n"
+		assert.NotEmpty(t, allViolations(f), "%s used in another ax file", m)
+	}
+
+	assert.NotEmpty(t, allViolations(swap("func (a *App) PressChatRow(", "func PressChatRow(")), "a function, not a method")
+	assert.NotEmpty(t, allViolations(swap("func (a *App) PressChatRow(", "func (a App) PressChatRow(")), "a value receiver")
+	assert.NotEmpty(t, allViolations(swap("func (a *App) PressChatRow(", "func (a *Other) PressChatRow(")), "another receiver type")
+
+	f := planted()
+	method := "func (a *App) PressArchived() error               { return toError(C.wa_press_archived(list)) }\n"
+	f[axGo] = replaceOnce(t, f[axGo], method, "")
+	f["pkg/draft/ax/other.go"] = "package ax\n\n" + method
+	assert.NotEmpty(t, allViolations(f), "a bound method in another ax file")
 }

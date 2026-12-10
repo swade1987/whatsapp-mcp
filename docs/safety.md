@@ -33,7 +33,9 @@ Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.g
 - `AXUIElementPerformAction` or `AXUIElementSetAttributeValue` outside `pkg/draft/ax`, or used other than as a direct call with a constant;
 - one of those calls with a constant the table below does not allow, or outside the C function the table gives for that constant, or more than once there;
 - any of the four C functions in the table named in C anywhere but its one definition in `pkg/draft/ax/ax_darwin.c` and its one prototype in `pkg/draft/ax/ax_darwin.h`, so no C code can call them;
-- any of them called from Go other than by its own method in `pkg/draft/ax` (the table's last column), once. The Go side is read with Go's own parser, not a text search;
+- any of them called from Go other than once, by its own method (the table's last column) declared on `*App` in `pkg/draft/ax/ax.go`. A function, another receiver or another file does not count. The Go side is read with Go's own parser, not a text search;
+- any use in `pkg/draft/ax` of the four methods in the table's last column, whether a call or a method value, so one of them cannot reach another;
+- a cgo preamble (the comment above `import "C"`, which cgo compiles as C) holding anything but `#cgo CFLAGS`/`LDFLAGS` lines and `#include` lines naming a system header or `ax_darwin.h`. Comments are blanked before the C rules run, so this keeps C out of the one comment that is code;
 - token pasting (`##`), a `#define` that names `AXUIElement`, a `#define` or `#undef` of an SDK `kAX` constant, or `WA_SCROLL_TO_VISIBLE_ACTION` defined as anything but `CFSTR("AXScrollToVisible")`. The SDK has no constant for that action, so `ax_darwin.c` defines one.
 
 | Call | Constant | Only in the C function | Called only by the Go method |
