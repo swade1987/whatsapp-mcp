@@ -9,9 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/swade1987/whatsapp-mcp/launchd"
 )
+
+// bootstrapRetryDelay is how long to wait before retrying a failed launchctl bootstrap.
+var bootstrapRetryDelay = time.Second
 
 const (
 	// BackupAgentLabel is the launchd label of the hourly backup job.
@@ -22,51 +26,84 @@ const (
 // InstallBackupAgent installs the hourly backup job and returns the launcher's path. installed
 // reports whether the launcher was copied in this call, in which case it needs Full Disk Access.
 //
-// macOS ties the Full Disk Access grant to the launcher file, so a launcher already at
-// <stateDir>/whatsapp-mcp-backup is never replaced; launcherSrc is copied there only if it is absent.
+// macOS ties the Full Disk Access grant to the launcher file, so whatever is already at
+// <stateDir>/whatsapp-mcp-backup is never replaced; launcherSrc is copied there only if nothing is.
 // The copy goes through a temporary file, so an interrupted copy never leaves a broken launcher that
-// later runs would keep. The job definition is rendered from launchd.BackupPlist, checked to be
-// well-formed XML before it is written to ~/Library/LaunchAgents, and then reloaded with
-// `launchctl bootout` (whose failure only means the job was not loaded) and `launchctl bootstrap`.
+// later runs would keep. stateDir is created with mode 0700 if missing; an existing one is left as is.
+//
+// The job definition is rendered from launchd.BackupPlist, checked to be well-formed XML and written
+// to ~/Library/LaunchAgents (a symlink there is refused, not replaced). The job is then reloaded with
+// `launchctl bootout`, whose failure only means it was not loaded, and `launchctl bootstrap`, which is
+// retried once. If loading still fails after this call copied the launcher, the launcher and job file
+// are removed again, so the next run copies it afresh and still reports installed. If the launcher
+// was already there, both are kept and the error says how to load the job.
 func InstallBackupAgent(
 	stateDir, launcherSrc, home string, launchctl func(args ...string) error,
 ) (launcher string, installed bool, err error) {
-	// MkdirAll leaves an existing directory's mode alone, so tighten it explicitly.
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return "", false, fmt.Errorf("create %s: %w", stateDir, err)
 	}
-	if err := os.Chmod(stateDir, 0o700); err != nil {
-		return "", false, fmt.Errorf("make %s private: %w", stateDir, err)
+	path := filepath.Join(stateDir, launcherFile)
+	plistPath := filepath.Join(home, "Library", "LaunchAgents", BackupAgentLabel+".plist")
+	if info, err := os.Lstat(plistPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("%s is a symlink, so setup left it alone; remove it and run setup again to install the backup job",
+			plistPath)
 	}
-	launcher = filepath.Join(stateDir, launcherFile)
-	if _, err := os.Lstat(launcher); errors.Is(err, os.ErrNotExist) {
-		if err := copyLauncher(launcherSrc, launcher); err != nil {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		if err := copyLauncher(launcherSrc, path); err != nil {
 			return "", false, err
 		}
 		installed = true
 	} else if err != nil {
 		return "", false, fmt.Errorf("check for launcher: %w", err)
 	}
+	defer func() {
+		if err != nil && installed {
+			// A launcher that never ran has no grant to lose; removing it keeps the next run's signal.
+			_ = os.Remove(path)
+			_ = os.Remove(plistPath)
+			installed = false
+		}
+	}()
 
-	plist, err := renderBackupPlist(launcher, home, filepath.Join(stateDir, "backup.log"))
+	plist, err := renderBackupPlist(path, home, filepath.Join(stateDir, "backup.log"))
 	if err != nil {
-		return "", false, err
+		return "", installed, err
 	}
-	agents := filepath.Join(home, "Library", "LaunchAgents")
-	if err := os.MkdirAll(agents, 0o755); err != nil {
-		return "", false, fmt.Errorf("create %s: %w", agents, err)
+	if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+		return "", installed, fmt.Errorf("create %s: %w", filepath.Dir(plistPath), err)
 	}
-	plistPath := filepath.Join(agents, BackupAgentLabel+".plist")
 	if err := replaceFile(plistPath, bytes.NewReader(plist), 0o644); err != nil {
-		return "", false, fmt.Errorf("write %s: %w", plistPath, err)
+		return "", installed, fmt.Errorf("write %s: %w", plistPath, err)
 	}
+	if err := load(launchctl, plistPath); err != nil {
+		if installed {
+			return "", installed, fmt.Errorf("%w; the launcher and job file were removed so nothing is half-installed, run setup again", err)
+		}
+		return "", installed, fmt.Errorf("%w; the job is installed and will start at your next login, or load it now with "+
+			"`launchctl bootstrap gui/%d %s`", err, os.Getuid(), quoteForShell(plistPath))
+	}
+	return path, installed, nil
+}
 
+// load reloads the job at plistPath, retrying bootstrap once after bootstrapRetryDelay.
+func load(launchctl func(args ...string) error, plistPath string) error {
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_ = launchctl("bootout", domain+"/"+BackupAgentLabel) // fails when the job is not loaded, which is fine
-	if err := launchctl("bootstrap", domain, plistPath); err != nil {
-		return "", false, fmt.Errorf("launchctl bootstrap %s: %w", plistPath, err)
+	err := launchctl("bootstrap", domain, plistPath)
+	if err != nil {
+		time.Sleep(bootstrapRetryDelay)
+		err = launchctl("bootstrap", domain, plistPath)
 	}
-	return launcher, installed, nil
+	if err != nil {
+		return fmt.Errorf("launchctl bootstrap %s failed twice: %w", plistPath, err)
+	}
+	return nil
+}
+
+// quoteForShell single-quotes s for a POSIX shell.
+func quoteForShell(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // copyLauncher copies src to dst (mode 0700) through a temporary file in dst's directory.
