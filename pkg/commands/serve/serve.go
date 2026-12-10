@@ -3,6 +3,7 @@ package serve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -15,9 +16,14 @@ import (
 	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
 )
 
-// Run serves s on transport until the client disconnects or ctx ends.
+// Run serves s on transport until the client disconnects or ctx ends. ctx ending is a clean stop,
+// not an error: it is how Ctrl-C and SIGTERM (from an MCP client or launchd) shut serve down.
 func Run(ctx context.Context, s *Server, transport mcp.Transport) error {
-	return s.New().Run(ctx, transport)
+	err := s.New().Run(ctx, transport)
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 // Execute opens the real store, transcriber and drafter and serves over stdio.

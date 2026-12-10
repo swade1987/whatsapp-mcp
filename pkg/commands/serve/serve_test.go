@@ -1,14 +1,17 @@
 package serve
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -320,4 +323,56 @@ func TestReadChatByNamePrefersOneExactMatch(t *testing.T) {
 	res := call(t, cs, "read_chat", map[string]any{keyName: "Dav"})
 	require.True(t, res.IsError)
 	assert.Contains(t, text(res), "Dave Smith")
+}
+
+// Ctrl-C in a terminal, or SIGTERM from an MCP client or launchd, is how serve is meant to stop. It
+// must exit 0 without a fatal log line, so a normal shutdown does not look like a crash.
+func TestServeStopsCleanlyOnSignal(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "whatsapp-mcp")
+	out, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../..").CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			cmd := exec.CommandContext(context.Background(), bin, "serve",
+				"--container-dir", storetest.Build(t), "--state-dir", t.TempDir())
+			cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+			stdin, err := cmd.StdinPipe()
+			require.NoError(t, err)
+			stdout, err := cmd.StdoutPipe()
+			require.NoError(t, err)
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			require.NoError(t, cmd.Start())
+			t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+			// Wait until serve answers, so the signal arrives while it is serving.
+			_, err = io.WriteString(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":`+
+				`{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`+"\n")
+			require.NoError(t, err)
+			_, err = bufio.NewReader(stdout).ReadString('\n')
+			require.NoError(t, err, "serve did not answer initialize: %s", stderr.String())
+
+			require.NoError(t, cmd.Process.Signal(sig))
+			require.NoError(t, cmd.Wait(), "serve must exit 0: %s", stderr.String())
+			assert.NotContains(t, stderr.String(), `"level":"fatal"`)
+		})
+	}
+}
+
+type brokenTransport struct{}
+
+func (brokenTransport) Connect(context.Context) (mcp.Connection, error) {
+	return nil, errors.New("stdio is gone")
+}
+
+// Only cancellation is a clean stop: any other failure must still reach the caller.
+func TestRunReportsRealErrors(t *testing.T) {
+	err := Run(context.Background(), &Server{}, brokenTransport{})
+	require.ErrorContains(t, err, "stdio is gone")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = Run(ctx, &Server{}, brokenTransport{})
+	require.ErrorContains(t, err, "stdio is gone", "a failure is not hidden just because a signal also arrived")
 }
