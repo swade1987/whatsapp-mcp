@@ -1,0 +1,90 @@
+name: scorecard
+
+# OpenSSF Scorecard. When results are published, the Scorecard API rejects a workflow that sets
+# top-level env, defaults or write permissions, gives id-token: write to any other job, or runs
+# anything other than an approved list of Actions in the analysis job (no `run` steps). See
+# https://github.com/ossf/scorecard-action#workflow-restrictions before editing this file.
+
+on:
+  # Keeps the Branch-Protection check current. Scorecard reads only the default branch.
+  branch_protection_rule:
+  # Keeps the Maintained check current.
+  schedule:
+    - cron: "23 5 * * 1"
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+# Blocks all cache access, as in the upstream example workflow.
+cache-mode: none
+
+jobs:
+  # Scorecard needs GitHub Advanced Security on a private repository, and its API only accepts
+  # results for public ones, so the analysis is skipped (not failed) while this repository is
+  # private. This runs in its own job because the analysis job may not contain `run` steps.
+  visibility:
+    name: visibility
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      private: ${{ steps.check.outputs.private }}
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Check repository visibility
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Fails the step, rather than skipping work below, if the visibility cannot be read.
+        run: |
+          private="$(gh api "repos/${REPO}" --jq .private)"
+          case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
+          echo "private=$private" | tee -a "$GITHUB_OUTPUT"
+
+  analysis:
+    name: scorecard
+    needs: visibility
+    # Scorecard only supports the default branch.
+    if: needs.visibility.outputs.private == 'false' && github.event.repository.default_branch == github.ref_name
+    runs-on: ubuntu-latest
+    permissions:
+      # Upload SARIF to code scanning.
+      security-events: write
+      # Sign the results published to api.scorecard.dev.
+      id-token: write
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+          fail_on_publish_error: true
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - name: Upload to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: results.sarif
