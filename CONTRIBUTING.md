@@ -42,7 +42,7 @@ make install
 
 This installs `whatsapp-mcp` into your Go bin directory. [docs/installation.md](docs/installation.md) covers connecting it to an MCP client and granting the macOS permissions it needs.
 
-Voice-note transcription is optional. It needs `ffmpeg` and `whisper-cli` on your `PATH` (`brew install ffmpeg whisper-cpp`) and the Whisper model, which `make model` downloads (about 1.6 GB) into `~/Library/Application Support/whatsapp-mcp/models/`.
+Voice-note transcription is optional. It needs `ffmpeg` and `whisper-cli` on your `PATH` (`brew install ffmpeg whisper-cpp`) and the Whisper model, which `whatsapp-mcp setup` downloads (about 1.6 GB) into `~/Library/Application Support/whatsapp-mcp/models/`, checking its size and SHA-256. `make model` runs the same download on its own.
 
 Tests
 -----

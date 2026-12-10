@@ -55,7 +55,7 @@ cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <hom
 
 **What it means:** the hourly backup job's launcher has no Full Disk Access grant. A launchd job does not inherit your terminal's or MCP client's grant. A grant also stops working when the launcher file is rebuilt, moved or replaced.
 
-**Fix:** grant Full Disk Access to the launcher at the path in the message, as described in [backup.md](backup.md#granting-full-disk-access-to-the-launcher), then run `make backup-now` to check.
+**Fix:** grant Full Disk Access to the launcher at the path in the message, as described in [backup.md](backup.md#granting-full-disk-access-to-the-launcher), then run the job once to check: `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup` (or `make backup-now` from a clone of this repository).
 
 Voice notes
 -----------
