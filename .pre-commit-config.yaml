@@ -17,6 +17,8 @@ repos:
       - id: go-mod-tidy
       - id: go-build
       - id: go-unit-tests
+        # The hook ignores the filenames it is given and runs the whole suite, so run it once rather than once per batch.
+        require_serial: true
       - id: golangci-lint
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: 5f9c312d9978fbcee1da97154ba385834eeda799 # SHA for v4.0.0

@@ -25,13 +25,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The hash-locked requirements were resolved for Python 3.12; pin it so they stay valid.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: install goimports
         run: |
           go install golang.org/x/tools/cmd/goimports@v0.54.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: install pre-commit
         run: |
-          python3 -m venv "$RUNNER_TEMP/pre-commit"
+          python -m venv "$RUNNER_TEMP/pre-commit"
           "$RUNNER_TEMP/pre-commit/bin/pip" install --require-hashes --no-deps -r .github/requirements/pre-commit.txt
           echo "$RUNNER_TEMP/pre-commit/bin" >> "$GITHUB_PATH"
       - name: run pre-commit
