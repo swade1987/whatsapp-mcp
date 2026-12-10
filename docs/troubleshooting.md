@@ -50,7 +50,7 @@ this server may not use Accessibility: grant Accessibility to the app that runs 
 ### The backup fails: Full Disk Access
 
 ```text
-cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup (the hourly job) in System Settings > Privacy & Security > Full Disk Access, or run the backup from an app that has it
+cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup (the hourly job) in System Settings > Privacy & Security > Full Disk Access, or run the backup from an app that has it: whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite: operation not permitted
 ```
 
 **What it means:** the hourly backup job's launcher has no Full Disk Access grant. A launchd job does not inherit your terminal's or MCP client's grant. A grant also stops working when the launcher file is rebuilt, moved or replaced.
@@ -71,7 +71,7 @@ The rest start with `unavailable:` and give a reason.
 
 **What it means:** the server could not find `ffmpeg` or `whisper-cli` on the `PATH` it was started with. The tools may not be installed, or your MCP client may start the server with a shorter `PATH` than your terminal has. Apps opened from the Dock or Finder often do not include Homebrew's `/opt/homebrew/bin`.
 
-**Fix:** install the tools with `brew install ffmpeg whisper-cpp`. If they are installed and the error persists, set `PATH` for the server in your client's configuration so it includes the directory `which ffmpeg` prints; see [configuration.md](configuration.md). Then restart the client.
+**Fix:** install the tools with `brew install ffmpeg whisper.cpp`. If they are installed and the error persists, set `PATH` for the server in your client's configuration so it includes the directory `which ffmpeg` prints; see [configuration.md](configuration.md). Then restart the client.
 
 ### "unavailable: whisper model not found at \<path\>"
 
@@ -83,7 +83,7 @@ The rest start with `unavailable:` and give a reason.
 
 ### "unavailable: ffmpeg: ...", "unavailable: whisper-cli: ..." or "unavailable: whisper-cli produced no text"
 
-**What it means:** the tools were found and ran, but one of them failed on this voice note. The text after `ffmpeg:` or `whisper-cli:` is the end of that tool's own error output. "produced no text" means Whisper finished but heard no speech.
+**What it means:** the tools were found and ran, but one of them failed on this voice note. The text after `ffmpeg:` or `whisper-cli:` is usually `exit status <n>:` followed by the end of that tool's own error output. "produced no text" means Whisper finished but heard no speech.
 
 **Fix:** a failure on one voice note does not affect the others. If every voice note fails the same way, run the tool from a terminal to see its full error (`ffmpeg -version`, `whisper-cli --help`), and reinstall it with Homebrew if it does not start.
 
@@ -187,17 +187,24 @@ See [The backup fails: Full Disk Access](#the-backup-fails-full-disk-access) abo
 
 **What it means:** WhatsApp's database is not where the backup looked. See [The server does not start: "no such file or directory"](#the-server-does-not-start-no-such-file-or-directory).
 
-### A `failed` run after you had the backup open
+### `record backup run: database is locked (5) (SQLITE_BUSY)`
 
-**What it means:** a run waits up to 30 seconds for any program reading `backup.sqlite` to let go of it, then fails and writes nothing. The next hourly run tries again.
+This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `database is locked`, means the same thing.
 
-**Fix:** close `sqlite3` sessions and other programs that have the backup open when you are done with them. See [backup.md](backup.md#reading-it).
+**What it means:** another program held a lock on `backup.sqlite` for more than 30 seconds, so the run gave up without changing the backed-up chats and messages. The cause is a long-running query, or a transaction left open in a SQLite client (some graphical clients keep one open). An idle `sqlite3` session does not cause this. The next hourly run tries again.
+
+**Fix:** let the query finish, or commit or roll back the open transaction and close the client. See [backup.md](backup.md#reading-it).
 
 ### `"msg":"backup: transcription unavailable"`
 
 **What it means:** this is a warning. The messages were backed up, but voice notes could not be transcribed. The `reason` field says why, with the same wording as the [voice note errors](#voice-notes) above.
 
 **Fix:** as for the matching voice note error. If you removed the model on purpose to stop the hourly job transcribing, you can ignore it; see [backup.md](backup.md#voice-note-transcription).
+
+Other errors
+------------
+
+Rarer errors, from drafting, reading or the backup, name the step that failed and the underlying reason, for example `could not read the chat list: ...; try again`. Try once more. If the same error comes back, open a bug report with the full message.
 
 Collecting information for a bug report
 ---------------------------------------
@@ -218,6 +225,6 @@ The [bug report form](https://github.com/swade1987/whatsapp-mcp/issues/new?templ
      "SELECT run_id, started_at, status, version, error FROM backup_runs ORDER BY run_id DESC LIMIT 5;"
    ```
 
-Issues are public. Before you paste anything, remove message text, contact and chat names, and phone numbers. Errors and logs can contain all of them: a drafting error quotes the chat's name, and a failed read-back quotes the text in the message box. Replace each with a made-up value.
+Issues are public. Before you paste anything, remove message text, contact and chat names, and phone numbers. Errors and logs can contain all of them: a drafting error quotes the chat's name, a failed read-back quotes the text in the message box, and your MCP client's log can hold whole tool results, which means message content. Paths in logs and in `launchctl print` output also contain your macOS username. Replace each with a made-up value.
 
 To report a security problem, such as a way around the drafting safeguards, do not open an issue. Follow [SECURITY.md](../SECURITY.md) instead.
