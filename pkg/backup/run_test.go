@@ -477,7 +477,8 @@ func TestDiscardedConnLeavesNoOpenTransaction(t *testing.T) {
 func TestRunMarksAbandonedRunsInterrupted(t *testing.T) {
 	dir := storetest.Build(t)
 	b := openTemp(t)
-	if _, err := b.exec(`INSERT INTO backup_runs (started_at, status, version) VALUES ('2026-01-01T00:00:00Z', 'running', 'old')`); err != nil {
+	if _, err := b.exec(`INSERT INTO backup_runs (started_at, status, version)
+		VALUES ('2026-01-01T00:00:00Z', 'running', 'old')`); err != nil {
 		t.Fatal(err)
 	}
 	rep := runOnce(t, b, dir, nil)
@@ -487,13 +488,13 @@ func TestRunMarksAbandonedRunsInterrupted(t *testing.T) {
 	if err := b.row(t, `SELECT status, error, finished_at FROM backup_runs WHERE version = 'old'`).Scan(&status, &msg, &finished); err != nil {
 		t.Fatal(err)
 	}
-	if status != "failed" || msg.String != "interrupted" || !finished.Valid {
+	if status != runFailed || msg.String != "interrupted" || !finished.Valid {
 		t.Errorf("abandoned run = %q %v %v, want failed, interrupted, a finish time", status, msg, finished)
 	}
 	if err := b.row(t, `SELECT status, error FROM backup_runs WHERE run_id = ?`, rep.RunID).Scan(&status, &msg); err != nil {
 		t.Fatal(err)
 	}
-	if status != "ok" || msg.Valid {
+	if status != runOK || msg.Valid {
 		t.Errorf("this run = %q %v, want ok and no error", status, msg)
 	}
 }
@@ -532,10 +533,16 @@ func TestOverlappingRunStillFinishesOK(t *testing.T) {
 	if err := b.row(t, `SELECT status, error FROM backup_runs WHERE run_id = ?`, rep.RunID).Scan(&status, &msg); err != nil {
 		t.Fatal(err)
 	}
-	if status != "ok" || msg.Valid {
+	if status != runOK || msg.Valid {
 		t.Errorf("first run = %q %v, want ok and no error", status, msg)
 	}
 	if n := b.count(t, `SELECT count(*) FROM backup_runs WHERE status = 'ok'`); n != 2 {
 		t.Errorf("ok runs = %d, want 2", n)
 	}
 }
+
+// backup_runs.status values.
+const (
+	runOK     = "ok"
+	runFailed = "failed"
+)

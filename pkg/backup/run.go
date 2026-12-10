@@ -109,8 +109,9 @@ func (b *Backup) Run(ctx context.Context, src Source, tr Transcriber, version st
 	}
 	// The copy is committed: record it even if ctx was canceled (e.g. SIGTERM) during transcription.
 	// error is cleared because a run that started while this one was transcribing marks it interrupted.
-	_, err = b.db.ExecContext(context.WithoutCancel(ctx), `UPDATE backup_runs SET status = 'ok', error = NULL, finished_at = ?, chats_in_source = ?,
-		messages_in_source = ?, messages_added = ?, messages_updated = ?, messages_gone = ?, transcripts_added = ?
+	_, err = b.db.ExecContext(context.WithoutCancel(ctx), `UPDATE backup_runs SET status = 'ok', error = NULL, finished_at = ?,
+		chats_in_source = ?, messages_in_source = ?, messages_added = ?, messages_updated = ?, messages_gone = ?,
+		transcripts_added = ?
 		WHERE run_id = ?`, now(), rep.ChatsInSource, rep.MessagesInSource, rep.MessagesAdded, rep.MessagesUpdated,
 		rep.MessagesGone, rep.TranscriptsAdded, rep.RunID)
 	if err != nil {
