@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
 )
@@ -21,10 +23,7 @@ import (
 func execRunner() pkgsetup.Runner {
 	return func(dir, name string, args ...string) (stdout, stderr []byte, err error) {
 		var out, errOut bytes.Buffer
-		cmd := exec.CommandContext(context.Background(), name, args...)
-		cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &errOut
-		cmd.SysProcAttr = ownProcessGroup()
-		err = cmd.Run()
+		err = run(dir, name, args, func(cmd *exec.Cmd) { cmd.Stdout, cmd.Stderr = &out, &errOut })
 		return out.Bytes(), errOut.Bytes(), err
 	}
 }
@@ -33,11 +32,10 @@ func execRunner() pkgsetup.Runner {
 // error includes everything the program printed. Like execRunner, it is not canceled by Ctrl-C.
 func commandFunc(path string) func(args ...string) error {
 	return func(args ...string) error {
-		cmd := exec.CommandContext(context.Background(), path, args...)
-		cmd.SysProcAttr = ownProcessGroup()
-		out, err := cmd.CombinedOutput()
+		var out bytes.Buffer
+		err := run("", path, args, func(cmd *exec.Cmd) { cmd.Stdout, cmd.Stderr = &out, &out })
 		if err != nil {
-			if msg := strings.TrimSpace(string(out)); msg != "" {
+			if msg := strings.TrimSpace(out.String()); msg != "" {
 				return fmt.Errorf("%s %s: %s: %w", filepath.Base(path), strings.Join(args, " "), msg, err)
 			}
 			return fmt.Errorf("%s %s: %w", filepath.Base(path), strings.Join(args, " "), err)
@@ -104,4 +102,36 @@ func hasFullDiskAccess(containerDir string) func() bool {
 		_ = f.Close()
 		return true
 	}
+}
+
+// commandTimeout bounds each claude or launchctl command, so a hung one cannot hang setup. It is
+// generous because `claude mcp get` starts every configured server to check its health.
+var commandTimeout = 2 * time.Minute
+
+// run runs name with args without a shell, in its own process group (see ownProcessGroup), with
+// output going wherever setOutput points it. Ctrl-C does not cancel it, since setup stops between
+// steps instead, but a command that outlives commandTimeout is killed with its whole group.
+func run(dir, name string, args []string, setOutput func(*exec.Cmd)) error {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	cmd.SysProcAttr = ownProcessGroup()
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second // stop waiting for output a killed grandchild may still hold open
+	setOutput(cmd)
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("did not finish within %s, so it was stopped: %w", commandTimeout, err)
+	}
+	return err
+}
+
+// announceStop prints a notice to w when ctx is canceled (the first Ctrl-C), so the user knows setup
+// heard it and is finishing the command in progress. Call release once setup is done, so a context
+// canceled afterwards prints nothing.
+func announceStop(ctx context.Context, w io.Writer) (release func() bool) {
+	return context.AfterFunc(ctx, func() {
+		_, _ = fmt.Fprintln(w, "\nStopping after the current command...")
+	})
 }

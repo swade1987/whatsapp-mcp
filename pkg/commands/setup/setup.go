@@ -113,6 +113,9 @@ func Run(ctx context.Context, env *Env, opts Options) error {
 	}
 	r.heading("Hourly backup")
 	backupStep(env, opts, r)
+	if ctx.Err() != nil {
+		return r.stop(ctx.Err())
+	}
 
 	nextSteps(r)
 	if r.failed > 0 {
@@ -181,9 +184,6 @@ func clientsStep(ctx context.Context, env *Env, chosen []string, r *report) erro
 	r.linef("Each client is set to run: %s serve", env.Bin)
 	explicit := len(chosen) > 0
 	for _, id := range allClients {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		c := clients[id]
 		if explicit && !slices.Contains(chosen, id) {
 			continue
@@ -193,6 +193,9 @@ func clientsStep(ctx context.Context, env *Env, chosen []string, r *report) erro
 				r.linef("%s: skipped, %s.", c.name, reason)
 				continue
 			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		outcome, backup, err := register(env, id)
 		if err != nil {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
@@ -135,4 +136,43 @@ func TestCommandsRunOutsideTheTerminalsProcessGroup(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "pgid")
 	require.NoError(t, commandFunc(script(t, `ps -o pgid= -p $$ > "$1"`))(out))
 	require.NotEqual(t, own, strings.TrimSpace(readFile(t, out)))
+}
+
+func TestCommandsTimeOut(t *testing.T) {
+	old := commandTimeout
+	commandTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { commandTimeout = old })
+	// The child sleeps in a grandchild that holds stdout open, as a hung claude helper might.
+	hung := script(t, `sleep 30 & wait`)
+
+	start := time.Now()
+	_, _, err := execRunner()(t.TempDir(), hung)
+	require.ErrorContains(t, err, "did not finish within 200ms")
+	require.Less(t, time.Since(start), 5*time.Second)
+
+	start = time.Now()
+	require.ErrorContains(t, commandFunc(hung)("bootstrap"), "did not finish within 200ms")
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestAnnounceStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	require.NoError(t, r.SetReadDeadline(time.Now().Add(5*time.Second)))
+	announceStop(ctx, w)
+	cancel()
+	buf := make([]byte, 100)
+	n, err := r.Read(buf)
+	require.NoError(t, err)
+	require.Equal(t, "\nStopping after the current command...\n", string(buf[:n]))
+
+	quiet, stopQuiet := context.WithCancel(context.Background())
+	release := announceStop(quiet, w)
+	release()
+	stopQuiet()
+	require.NoError(t, w.Close())
+	n, _ = r.Read(buf)
+	require.Zero(t, n, "nothing is printed once setup has finished")
 }

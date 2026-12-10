@@ -496,3 +496,47 @@ func TestRunStillListsNextStepsWhenCanceled(t *testing.T) {
 	require.NotContains(t, out, "Cursor")
 	require.Less(t, strings.Index(out, "new Claude Code session"), strings.LastIndex(out, "Stopped."), "the steps come before Stopped.")
 }
+
+func TestRunStopsAfterTheBackupStepWhenCanceled(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients = true, true
+	ctx, cancel := context.WithCancel(context.Background())
+	launchctl := f.env.Launchctl
+	f.env.Launchctl = func(args ...string) error {
+		cancel() // Ctrl-C while the job is being loaded
+		return launchctl(args...)
+	}
+
+	require.ErrorIs(t, Run(ctx, &f.env, f.opts), context.Canceled, "exits 130 like the other steps")
+	out := f.out.String()
+	require.FileExists(t, f.launcherPath(), "the step in progress completes")
+	require.Contains(t, out, "Give the backup launcher Full Disk Access", "and its next step is still listed")
+	require.Contains(t, out, "Stopped.")
+}
+
+func TestRunChecksForCtrlCBeforeTheBackupStep(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel = true
+	f.opts.Clients = []string{ClaudeCode} // the last client setup touches, so no later client check catches the cancel
+	ctx, cancel := context.WithCancel(context.Background())
+	run := f.env.Run
+	f.env.Run = func(dir, name string, args ...string) ([]byte, []byte, error) {
+		cancel()
+		return run(dir, name, args...)
+	}
+
+	require.ErrorIs(t, Run(ctx, &f.env, f.opts), context.Canceled)
+	require.Empty(t, f.launchd, "the backup step does not start")
+	require.NoFileExists(t, f.launcherPath())
+}
+
+func TestRunSaysItCannotSeeAppGrants(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipBackup = true, true
+	f.install("Claude.app")
+
+	require.NoError(t, f.run())
+	require.Contains(t, f.out.String(), "Setup cannot see what macOS has granted Claude or Cursor.")
+	require.NoError(t, f.run())
+	require.Contains(t, f.out.String(), "Setup cannot see what macOS has granted Claude or Cursor.", "also when nothing changed")
+}
