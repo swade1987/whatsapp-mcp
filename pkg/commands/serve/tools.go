@@ -70,7 +70,7 @@ func (s *Server) New() *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "draft_message",
 		Description: "Place text in the message box of a chat as a draft. It never sends: the user reviews the draft in WhatsApp " +
-			"and sends it himself. " +
+			"and sends it themselves. " +
 			"Fails with an explanation when it cannot place and verify the draft.",
 	}, s.draftMessage)
 	return srv

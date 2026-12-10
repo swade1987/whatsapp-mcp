@@ -1,5 +1,5 @@
 // Package draft places a reply draft in WhatsApp's message box for the user to
-// review and send himself. It never sends, never types or clicks, never brings
+// review and send themselves. It never sends, never types or clicks, never brings
 // WhatsApp forward, never overwrites text already in a message box, and puts
 // text only into a chat whose title it has confirmed.
 //
