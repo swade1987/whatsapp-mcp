@@ -33,10 +33,13 @@ func TestRunMissingTarget(t *testing.T) {
 	code := run(missing, []string{backupArg}, &out, &errOut)
 	require.Equal(t, 1, code)
 	require.Contains(t, errOut.String(), missing)
+	require.Contains(t, errOut.String(), "whatsapp-mcp setup", "the fix works for Homebrew and make install alike")
+	require.NotContains(t, errOut.String(), "make backup-agent", "Homebrew users have no Makefile")
 }
 
 func TestRunUnsetTarget(t *testing.T) {
 	var out, errOut bytes.Buffer
 	require.Equal(t, 1, run("", []string{backupArg}, &out, &errOut))
 	require.Contains(t, errOut.String(), "target not set")
+	require.NotContains(t, errOut.String(), "make backup-agent")
 }
