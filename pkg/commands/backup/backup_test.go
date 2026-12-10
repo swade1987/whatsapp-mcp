@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -29,6 +30,14 @@ func TestBackupAgainstFixture(t *testing.T) {
 	info, err := os.Stat(filepath.Join(state, "backup.sqlite"))
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+
+	snap, err := backup.Open(filepath.Join(state, "backup-snapshot.sqlite"))
+	require.NoError(t, err, "a run that worked leaves a snapshot for off-site backup tools")
+	defer func() { _ = snap.Close() }()
+	var status string
+	require.NoError(t, snap.DB().QueryRowContext(context.Background(),
+		`SELECT status FROM backup_runs ORDER BY run_id DESC LIMIT 1`).Scan(&status))
+	assert.Equal(t, "ok", status, "the snapshot is taken after the run is recorded as finished")
 }
 
 func TestBackupSurvivesTranscriberFailure(t *testing.T) {
@@ -58,13 +67,15 @@ func TestBackupPermissionErrorIsLoud(t *testing.T) {
 	assert.True(t, errors.Is(err, fs.ErrPermission), err.Error())
 	assert.Contains(t, err.Error(), "Full Disk Access")
 	assert.Contains(t, err.Error(), LauncherPath(state))
+	assert.NoFileExists(t, filepath.Join(state, "backup-snapshot.sqlite"), "a failed run writes no snapshot")
 
 	b, err := backup.Open(filepath.Join(state, "backup.sqlite"))
 	require.NoError(t, err)
 	defer func() { _ = b.Close() }()
 	var n int
 	var msg string
-	require.NoError(t, b.DB().QueryRow(`SELECT COUNT(*), COALESCE(MAX(error), '') FROM backup_runs WHERE status = 'failed'`).Scan(&n, &msg))
+	require.NoError(t, b.DB().QueryRowContext(context.Background(),
+		`SELECT COUNT(*), COALESCE(MAX(error), '') FROM backup_runs WHERE status = 'failed'`).Scan(&n, &msg))
 	assert.Equal(t, 1, n)
 	assert.Contains(t, msg, "Full Disk Access")
 }
@@ -178,4 +189,20 @@ func TestNoBackupTranscriptionFile(t *testing.T) {
 	assert.True(t, runTranscribing(t, bin, false), "without the file, the backup transcribes")
 	assert.False(t, runTranscribing(t, bin, true), "with the file, the backup must not start ffmpeg")
 	assert.True(t, runTranscribing(t, bin, true, "--max-transcriptions", "5"), "an explicit flag wins over the file")
+}
+
+// A run that fails after opening WhatsApp's data leaves no snapshot, so off-site tools never copy one
+// taken mid-failure.
+func TestFailedRunWritesNoSnapshot(t *testing.T) {
+	container := storetest.Build(t)
+	db, err := sql.Open("sqlite", filepath.Join(container, "ChatStorage.sqlite"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(context.Background(), `DROP TABLE ZWAMESSAGE`)
+	require.NoError(t, errors.Join(err, db.Close()))
+	state := filepath.Join(t.TempDir(), "state")
+
+	_, err = Backup(context.Background(), Config{ContainerDir: container, StateDir: state})
+	require.Error(t, err, "the run cannot read messages")
+	require.FileExists(t, filepath.Join(state, "backup.sqlite"))
+	assert.NoFileExists(t, filepath.Join(state, "backup-snapshot.sqlite"))
 }

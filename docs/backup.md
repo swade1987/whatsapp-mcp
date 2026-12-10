@@ -23,6 +23,7 @@ Everything is in `~/Library/Application Support/whatsapp-mcp/`, a directory only
 | File | What it is |
 |---|---|
 | `backup.sqlite` | The backup (mode 0600). While a run is writing, `backup.sqlite-journal` appears beside it; when no run is active the backup is this one file. |
+| `backup-snapshot.sqlite` | A complete copy of the backup (mode 0600), replaced after each run that worked, for backup tools that copy files. See [What the backup is for](#what-the-backup-is-for). |
 | `backup.log` | The hourly job's output: one JSON summary line per run, plus any warnings, or the error that stopped it. It is never rotated, so it keeps growing. |
 | `whatsapp-mcp-backup` | The launcher the job runs. See [The launcher and Full Disk Access](#the-launcher-and-full-disk-access). |
 | `transcripts.sqlite` | The voice note transcript cache (mode 0600), shared with the MCP server, so each note is transcribed once. |
@@ -162,21 +163,25 @@ rm ~/Library/Application\ Support/whatsapp-mcp/whatsapp-mcp-backup
 
 Then remove `whatsapp-mcp-backup` from System Settings > Privacy & Security > Full Disk Access.
 
-Neither step touches your backup. `backup.sqlite`, the transcripts and `backup.log` stay in `~/Library/Application Support/whatsapp-mcp/` until you delete them yourself. Deleting that directory deletes the backup and every transcript with it, and cannot be undone.
+Neither step touches your backup. `backup.sqlite`, `backup-snapshot.sqlite`, the transcripts and `backup.log` stay in `~/Library/Application Support/whatsapp-mcp/` until you delete them yourself. Deleting that directory deletes the backup and every transcript with it, and cannot be undone.
 
 What the backup is for
 ----------------------
 
 The backup is a record for you to read. Nothing in whatsapp-mcp writes back to WhatsApp, so a message that WhatsApp has lost cannot be put back into the app from here. What you can do is find it: read the backup with any SQLite client, or let an AI assistant with shell access query it, using the tables and queries below.
 
-It also lives on the same Mac as WhatsApp, so it does not protect you against losing the Mac or its disk. To keep a copy elsewhere, take one with SQLite's own backup command, which copies a consistent snapshot even if a run starts meanwhile, and keep the copy private:
+It also lives on the same Mac as WhatsApp, so it does not protect you against losing the Mac or its disk. To keep a copy elsewhere, point your backup tool at `backup-snapshot.sqlite` rather than `backup.sqlite`.
+
+A tool that copies files on a schedule, such as Time Machine or a cloud sync folder, can catch `backup.sqlite` in the middle of a run. So after each run that worked, the backup writes `backup-snapshot.sqlite` beside it (mode 0600), using SQLite's `VACUUM INTO` to read the whole backup in one transaction. It writes to `.backup-snapshot.sqlite.tmp` first and renames that over the old snapshot only once it is complete, so the snapshot is never half-written. Exclude the `.tmp` file, `backup.sqlite` and `backup.sqlite-journal` from the tool if you can. The snapshot is a full copy, so it takes as much disk space again as the backup, and it is up to an hour behind. A run that fails, or that you stop, leaves the previous snapshot in place; a snapshot that fails to write logs a warning with `"msg":"backup: snapshot failed"`.
+
+To take a copy yourself at any moment, use SQLite's own backup command, which also copies a consistent snapshot even if a run starts meanwhile:
 
 ```console
 cd ~/Library/Application\ Support/whatsapp-mcp
 (umask 077 && sqlite3 -readonly "file:backup.sqlite?mode=ro" ".backup 'backup-copy.sqlite'")
 ```
 
-A tool that copies files on a schedule can catch `backup.sqlite` in the middle of a run; a better answer for those tools is tracked in [#40](https://github.com/swade1987/whatsapp-mcp/issues/40). A copy holds your full message history, so store it encrypted or somewhere only you can read.
+A copy holds your full message history, so store it encrypted or somewhere only you can read.
 
 Voice note transcription
 ------------------------

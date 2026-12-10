@@ -188,7 +188,8 @@ In order, one run:
 3. `backup` opens WhatsApp's databases read-only. If Full Disk Access is missing, it records a `failed` run naming the launcher and the System Settings pane, and exits non-zero.
 4. Inside one write transaction, it upserts every chat and message, saves the old text of any edited message to `message_text_history`, and marks rows WhatsApp no longer has with `gone_from_source_at`. Nothing is deleted; triggers abort any `DELETE` on the `chats` and `messages` tables. On any error the transaction rolls back.
 5. After the copy commits, it transcribes up to 20 voice notes that have no transcript yet, sharing the cache with `serve`. A transcription failure is logged and never fails the run.
-6. It records counts in `backup_runs` and writes a log line to `backup.log`.
+6. It records counts in `backup_runs`, then, still holding the backup lock, writes `backup-snapshot.sqlite`, a complete copy for off-site backup tools. A snapshot failure is logged and never fails the run.
+7. It writes a log line to `backup.log`.
 
 Where state lives on disk
 -------------------------
@@ -211,6 +212,7 @@ whatsapp-mcp reads one directory it does not own and writes to one it does.
 | `models/ggml-large-v3-turbo.bin` | The Whisper model (about 1.6 GB). |
 | `draft.lock` | The cross-process draft lock. Holds no data. |
 | `backup.sqlite` | The backup, mode 0600. |
+| `backup-snapshot.sqlite` | A complete copy of the backup, mode 0600, replaced after each run that worked. |
 | `backup.log` | Output of the hourly backup job. |
 | `whatsapp-mcp-backup` | The launcher launchd runs. Its Full Disk Access grant is tied to this exact file. |
 

@@ -211,6 +211,12 @@ This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `
 
 **Fix:** as for the matching voice note error. If you removed the model on purpose to stop the hourly job transcribing, run `whatsapp-mcp setup --skip-clients --skip-backup --no-backup-transcription` instead. It downloads the model again for the MCP server, and backups then skip transcription without this warning. See [backup.md](backup.md#voice-note-transcription).
 
+### `"msg":"backup: snapshot failed"`
+
+**What it means:** this is a warning. The run worked and its copy is saved in `backup.sqlite`, but `backup-snapshot.sqlite` could not be replaced, so it still holds the previous run's copy. The `error` field says why. A run stopped with Ctrl-C or SIGTERM while writing the snapshot logs this too, for example with `context canceled`; that needs no fix.
+
+**Fix:** check the `error` field. The snapshot needs as much free disk space again as the backup, so a full disk is one likely cause; free some space. The next run that works writes a new snapshot. See [backup.md](backup.md#what-the-backup-is-for).
+
 Other errors
 ------------
 
