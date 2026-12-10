@@ -21,10 +21,10 @@ const liveText = "whatsapp-mcp live test"
 // liveChat names the one chat a live test may draft into, press or navigate to: a chat you own
 // and agree to use for tests (your own "message yourself" chat is a good choice). Both the ID and
 // the exact name must be given, and the test refuses unless the chat with that ID has that name.
-func liveChat(t *testing.T) (int64, string) {
+func liveChat(t *testing.T) (id int64, name string) {
 	t.Helper()
 	id, err := strconv.ParseInt(os.Getenv("WAMCP_LIVE_CHAT_ID"), 10, 64)
-	name := os.Getenv("WAMCP_LIVE_CHAT_NAME")
+	name = os.Getenv("WAMCP_LIVE_CHAT_NAME")
 	if err != nil || name == "" {
 		t.Skip("set WAMCP_LIVE_CHAT_ID and WAMCP_LIVE_CHAT_NAME to a chat you agree to use for live tests")
 	}

@@ -207,7 +207,8 @@ func (d *Drafter) resolve(ctx context.Context, chatID int64) (store.Chat, error)
 	}
 	name := normalize(chat.Name)
 	if name == "" {
-		return store.Chat{}, fmt.Errorf("chat %d has no name, so its title cannot be confirmed in WhatsApp; the user must draft this one themselves",
+		return store.Chat{}, fmt.Errorf("chat %d has no name, so its title cannot be confirmed in WhatsApp; "+
+			"the user must draft this one themselves",
 			chatID)
 	}
 	similar, err := d.chats.FindChats(ctx, name)
