@@ -220,11 +220,12 @@ int wa_first_window(AXUIElementRef app, AXUIElementRef *out) {
 
 // Sets *skip to whether the search must not descend into el. The message
 // list is huge and never holds a target; buttons hold only their own labels;
-// the chat list is reached through its own identifier, never by walking
-// through it. Returns a fatal AXError, or kAXErrorSuccess.
+// the chat lists are reached through their own identifiers, never by walking
+// through them. Returns a fatal AXError, or kAXErrorSuccess.
 static AXError prune(AXUIElementRef el, CFStringRef identifier, bool *skip) {
 	if (identifier != NULL &&
-	    (CFEqual(identifier, CFSTR("ChatMessagesTableView")) || CFEqual(identifier, CFSTR("ChatListView_TableView")))) {
+	    (CFEqual(identifier, CFSTR("ChatMessagesTableView")) || CFEqual(identifier, CFSTR("ChatListView_TableView")) ||
+	     CFEqual(identifier, CFSTR("WAArchivedChatsViewController")))) {
 		*skip = true;
 		return kAXErrorSuccess;
 	}
@@ -592,5 +593,114 @@ int wa_press_archived(AXUIElementRef list) {
 	}
 	rc = AXUIElementPerformAction(target, kAXPressAction);
 	CFRelease(target);
+	return rc;
+}
+
+// Returns the index of the archived chats' Back button among the n children of
+// one navigation bar, or -1: the first child with the identifier BackButton
+// that offers AXPress, provided the bar also has an AXHeading labelled
+// "Archived". Pure, so tests can check each part of the rule.
+long wa_pick_archived_back(const wa_bar_item *items, long n) {
+	bool heading = false;
+	long back = -1;
+	for (long i = 0; i < n; i++) {
+		heading = heading || (items[i].heading && items[i].labeled);
+		if (back < 0 && items[i].back && items[i].pressable) {
+			back = i;
+		}
+	}
+	return heading ? back : -1;
+}
+
+// Sets *out (owned) to the Back button of the navigation bar el that
+// wa_pick_archived_back chooses; otherwise leaves *out NULL. Returns a fatal
+// AXError, or kAXErrorSuccess.
+static AXError archived_back_in_bar(AXUIElementRef el, AXUIElementRef *out) {
+	*out = NULL;
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : kAXErrorSuccess;
+	}
+	CFIndex n = CFArrayGetCount(kids);
+	wa_bar_item *items = calloc(n > 0 ? (size_t)n : 1, sizeof(wa_bar_item));
+	if (items == NULL) {
+		CFRelease(kids);
+		return kAXErrorSuccess;
+	}
+	for (CFIndex i = 0; i < n && err == kAXErrorSuccess; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		wa_bar_item *it = &items[i];
+		if ((err = attr_equals(k, kAXRoleAttribute, CFSTR("AXHeading"), &it->heading)) != kAXErrorSuccess ||
+		    (it->heading && (err = labelled_archived(k, &it->labeled)) != kAXErrorSuccess) ||
+		    (err = attr_equals(k, CFSTR("AXIdentifier"), CFSTR("BackButton"), &it->back)) != kAXErrorSuccess ||
+		    (it->back && (err = has_press(k, &it->pressable)) != kAXErrorSuccess)) {
+			break;
+		}
+	}
+	if (err == kAXErrorSuccess) {
+		long i = wa_pick_archived_back(items, (long)n);
+		if (i >= 0) {
+			AXUIElementRef back = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+			CFRetain(back);
+			*out = back;
+		}
+	}
+	free(items);
+	CFRelease(kids);
+	return err;
+}
+
+// Depth-first search for the archived chats' Back button: one inside a
+// navigation bar (identifier WDSNavigationBar) as archived_back_in_bar
+// describes. The message list and the chat lists are not searched. Returns
+// WA_OK with *out set (owned), WA_NOT_FOUND, or the fatal AXError that ended
+// it.
+static int find_archived_back(AXUIElementRef el, int depth, AXUIElementRef *out) {
+	if (depth > kMaxDepth) {
+		return WA_NOT_FOUND;
+	}
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : WA_NOT_FOUND;
+	}
+	int rc = WA_NOT_FOUND;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && rc == WA_NOT_FOUND; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		CFStringRef id = NULL;
+		bool skip = false;
+		if ((err = copy_string_attr(k, CFSTR("AXIdentifier"), &id)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (id != NULL && CFEqual(id, CFSTR("WDSNavigationBar"))) {
+			AXUIElementRef back = NULL;
+			if ((err = archived_back_in_bar(k, &back)) != kAXErrorSuccess) {
+				rc = err;
+			} else if (back != NULL) {
+				*out = back;
+				rc = WA_OK;
+			}
+		} else if ((err = prune(k, id, &skip)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (!skip) {
+			rc = find_archived_back(k, depth + 1, out);
+		}
+		if (id != NULL) {
+			CFRelease(id);
+		}
+	}
+	CFRelease(kids);
+	return rc;
+}
+
+int wa_press_archived_back(AXUIElementRef window) {
+	AXUIElementRef back = NULL;
+	int rc = find_archived_back(window, 0, &back);
+	if (rc != WA_OK) {
+		return rc;
+	}
+	rc = AXUIElementPerformAction(back, kAXPressAction);
+	CFRelease(back);
 	return rc;
 }

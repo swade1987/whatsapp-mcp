@@ -140,6 +140,7 @@ Drafting
 | `chat "<name>" is not visible in WhatsApp's chat list; open or pin it and ask again` | Groups, and chats WhatsApp has no phone number for, can only be opened from rows on screen. Drafting scrolls the chat list to look for the row (not yet verified on real WhatsApp), but gives up after 100 scrolls. Open or pin the chat, then ask again. See [limitations.md](limitations.md#chats-far-down-the-chat-list). |
 | `more than one visible chat in WhatsApp's list is named "<name>"; refusing rather than guessing. Ask the user to draft it themselves` | Two rows on screen have the same name. Draft it yourself, or rename one. |
 | `chat "<name>" is archived and WhatsApp's Archived entry is not visible; ask the user to open Archived or unarchive the chat, then try again` | Scroll to the Archived entry at the top of the chat list, or unarchive the chat. See [limitations.md](limitations.md#archived-chats-need-whatsapp-in-english) if WhatsApp is not in English. |
+| WhatsApp is left showing the Archived list after a draft | Drafting goes back to the main chat list only when it can find the Archived list's Back button. Press Back yourself. See [limitations.md](limitations.md#going-back-from-the-archived-list-is-best-effort). |
 | `the message box in chat "<name>" already has text, which may be the user's; it was left as is. Ask the user to send or clear it, then try again` | The box had text when the chat opened, often a saved draft WhatsApp restored. Send or clear it, then ask again. |
 
 ### While the draft is placed

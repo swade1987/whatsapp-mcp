@@ -26,18 +26,21 @@ func (a *App) PressChatRow(name string) error     { return toError(C.wa_press_ro
 func (a *App) PressArchived() error               { return toError(C.wa_press_archived(list)) }
 func (a *App) ScrollRowIntoView(name string) error { return toError(C.wa_scroll_row(list, cs)) }
 func (a *App) SetComposerValue(text string) error  { return toError(C.wa_set_value(el, cs, n)) }
+func (a *App) PressArchivedBack() error           { return toError(C.wa_press_archived_back(w)) }
 `
 	plantedH = `int wa_set_value(AXUIElementRef el, const char *utf8, long len);
 int wa_press_row(AXUIElementRef list, const char *description);
 int wa_scroll_row(AXUIElementRef list, const char *description);
 int wa_press_archived(AXUIElementRef list);
+int wa_press_archived_back(AXUIElementRef window);
 `
 )
 
 var plantedC = inFunc("wa_set_value", "AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);") +
 	inFunc("wa_press_row", "rc = AXUIElementPerformAction(match, kAXPressAction);") +
 	inFunc("wa_scroll_row", "rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);") +
-	inFunc("wa_press_archived", "rc = AXUIElementPerformAction(target, kAXPressAction);")
+	inFunc("wa_press_archived", "rc = AXUIElementPerformAction(target, kAXPressAction);") +
+	inFunc("wa_press_archived_back", "rc = AXUIElementPerformAction(back, kAXPressAction);")
 
 const (
 	axGo = "pkg/draft/ax/ax.go"
@@ -374,4 +377,95 @@ func TestGoListRules(t *testing.T) {
 	}
 	assert.NotEmpty(t, goListViolations(nil, scanned), "go list reporting nothing is a failure, not a pass")
 	assert.NotEmpty(t, goListViolations([]listedPackage{dep}, scanned), "go list reporting no package in the repository")
+}
+
+// TestArchivedBackBinding: the Back press is bound like the other presses. It is performed only
+// in wa_press_archived_back, which only PressArchivedBack in ax.go calls, once; and no other
+// method may call, take or redeclare PressArchivedBack.
+func TestArchivedBackBinding(t *testing.T) {
+	const back = "func (a *App) PressArchivedBack() error           { return toError(C.wa_press_archived_back(w)) }"
+	goEdit := func(from, to string) map[string]string {
+		f := planted()
+		f[axGo] = replaceOnce(t, f[axGo], from, to)
+		return f
+	}
+	cases := map[string]map[string]string{
+		"Back calling the row press": goEdit("C.wa_press_archived_back(w)", "C.wa_press_row(list, cs)"),
+		"the row press calling Back": goEdit("C.wa_press_row(list, cs)", "C.wa_press_archived_back(w)"),
+		"Back called twice": goEdit("return toError(C.wa_press_archived_back(w))",
+			"_ = C.wa_press_archived_back(w); return toError(C.wa_press_archived_back(w))"),
+		"Back on a value receiver": goEdit("func (a *App) PressArchivedBack()", "func (a App) PressArchivedBack()"),
+		"Back as a plain function": goEdit("func (a *App) PressArchivedBack()", "func PressArchivedBack()"),
+		"the scroll calling Back": goEdit("{ return toError(C.wa_scroll_row(list, cs)) }",
+			"{ _ = C.wa_scroll_row(list, cs); return a.PressArchivedBack() }"),
+	}
+	f := planted()
+	f[axGo] = replaceOnce(t, f[axGo], back+"\n", "")
+	f["pkg/draft/ax/other.go"] = "package ax\n\n" + back + "\n"
+	cases["Back declared in another ax file"] = f
+	f = planted()
+	f["pkg/draft/draft.go"] = "package draft\n\ntype redirect struct{ UI }\n\n" +
+		"func (r redirect) PressArchivedBack() error { return r.UI.PressChatRow(\"x\") }\n"
+	cases["a wrapper redirecting Back to the row press"] = f
+	f = planted()
+	f["pkg/draft/ax/other.go"] = "package ax\n\nfunc use(a *App) { _ = a.PressArchivedBack }\n"
+	cases["Back taken as a method value"] = f
+
+	cEdit := func(file, extra string) map[string]string {
+		f := planted()
+		f[file] += extra
+		return f
+	}
+	cases["C calling Back"] = cEdit(axC, inFunc("helper", "return wa_press_archived_back(window);"))
+	cases["a second definition of Back"] = cEdit(axC, inFunc("wa_press_archived_back", "return 0;"))
+	cases["a second prototype of Back"] = cEdit(axH, "int wa_press_archived_back(AXUIElementRef window);\n")
+	cases["a press outside Back's function"] = cEdit(axC, inFunc("find_archived_back", "AXUIElementPerformAction(back, kAXPressAction);"))
+	cases["two presses in Back's function"] = cEdit(axC, inFunc("wa_press_archived_back", "AXUIElementPerformAction(back, kAXPressAction);"))
+	cases["another action in Back's function"] = func() map[string]string {
+		f := planted()
+		f[axC] = replaceOnce(t, f[axC], "rc = AXUIElementPerformAction(back, kAXPressAction);",
+			"rc = AXUIElementPerformAction(back, kAXCancelAction);")
+		return f
+	}()
+	for name, files := range cases {
+		assert.NotEmpty(t, allViolations(files), name)
+	}
+
+	// Required: removing Back's press, its definition, prototype or Go call is noticed.
+	for _, c := range []struct{ file, from, to string }{
+		{axC, "rc = AXUIElementPerformAction(back, kAXPressAction);", "rc = 0;"},
+		{axC, "int wa_press_archived_back(", "int wa_press_archived_backs("},
+		{axH, "int wa_press_archived_back(AXUIElementRef window);\n", ""},
+		{axGo, "return toError(C.wa_press_archived_back(w))", "return nil"},
+	} {
+		f := planted()
+		f[c.file] = replaceOnce(t, f[c.file], c.from, c.to)
+		assert.NotEmpty(t, required(f), "%s: %q -> %q", c.file, c.from, c.to)
+	}
+}
+
+// TestArchivedBackReadsArePinned: archived_back_in_bar may only recognize an AXHeading and an
+// element whose identifier is BackButton. Widening either, or reading anything else, is caught.
+func TestArchivedBackReadsArePinned(t *testing.T) {
+	const ok = `static AXError archived_back_in_bar(AXUIElementRef el, AXUIElementRef *out) {
+	if ((err = attr_equals(k, kAXRoleAttribute, CFSTR("AXHeading"), &it->heading)) != kAXErrorSuccess ||
+	    (err = attr_equals(k, CFSTR("AXIdentifier"), CFSTR("BackButton"), &it->back)) != kAXErrorSuccess) {
+		return err;
+	}
+	return 0;
+}
+`
+	assert.Empty(t, archivedBackViolations(ok))
+	for name, c := range map[string]struct{ from, to string }{
+		"K7: the Close button":     {`CFSTR("BackButton")`, `CFSTR("CloseButton")`},
+		"another heading role":     {`CFSTR("AXHeading")`, `CFSTR("AXStaticText")`},
+		"the role read by title":   {`kAXRoleAttribute, CFSTR("AXHeading")`, `kAXTitleAttribute, CFSTR("AXHeading")`},
+		"the id read as the role":  {`CFSTR("AXIdentifier"), CFSTR("BackButton")`, `kAXRoleAttribute, CFSTR("BackButton")`},
+		"the back flag left unset": {`&it->back)`, `&it->pressable)`},
+		"an extra literal":         {"return 0;", `return attr_equals(k, CFSTR("AXIdentifier"), CFSTR("CloseButton"), &it->back);`},
+		"no function":              {"archived_back_in_bar(", "archived_back_in_bars("},
+	} {
+		assert.NotEmpty(t, archivedBackViolations(replaceOnce(t, ok, c.from, c.to)), name)
+	}
+	assert.NotEmpty(t, archivedBackViolations(ok+ok), "two definitions")
 }
