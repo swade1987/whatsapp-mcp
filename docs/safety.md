@@ -19,22 +19,33 @@ No code path in whatsapp-mcp presses send. That holds because of what the code i
 whatsapp-mcp changes WhatsApp's state in exactly four ways, all in `pkg/draft`:
 
 1. **It sets the message box's text.** It sets the Accessibility value (`AXValue`) of the message box element (`ChatBar_ComposerTextView`). Setting a text field's value types nothing and presses no key, so there is no Return key press that could send it.
-2. **It presses a chat in the chat list.** It performs the Accessibility press action (`AXPress`) on the chat-list row whose name matches the chat, or on the "Archived" entry to reach an archived chat. These are the only elements it presses: the press is performed in exactly two places in `pkg/draft/ax/ax_darwin.c`, `wa_press_row` and `wa_press_archived`, and the test below fails if a press appears anywhere else.
-3. **It scrolls the chat list.** When the chat's row is not on screen, it performs the Accessibility scroll-into-view action (`AXScrollToVisible`) on the last chat-list row on screen, which asks WhatsApp to show that row in full, then reads the rows again. It repeats this until the chat's row shows, at most 100 times. Afterwards it scrolls the list back the same way, until the row that was first on screen before is first again. Scrolling opens nothing and presses nothing, and it stops as soon as WhatsApp is the frontmost app and you have used the Mac in the last 3 minutes. The scroll is performed in one place only, `wa_scroll_row`. **Not yet verified on real WhatsApp:** whether the list moves in response, and whether scrolling can raise WhatsApp's window, have not been measured. If the list does not move, drafting refuses as it would without scrolling.
+2. **It presses a chat in the chat list.** It performs the Accessibility press action (`AXPress`) on the chat-list row whose name matches the chat, or on the "Archived" entry to reach an archived chat. These are the only elements it presses. The press is performed in exactly two C functions, `wa_press_row` and `wa_press_archived`, and the test below fails if it is performed anywhere else.
+3. **It scrolls the chat list.** When the chat's row is not on screen, it performs the Accessibility scroll-into-view action (`AXScrollToVisible`) on the last chat-list row on screen, which asks WhatsApp to show that row in full, then reads the rows again. It repeats this until the chat's row shows, at most 100 times. Afterwards it scrolls the list back the same way, until the row that was first on screen before is first again. Scrolling opens nothing and presses nothing, and it stops as soon as WhatsApp is the frontmost app and you have used the Mac in the last 3 minutes. The scroll is performed in one C function only, `wa_scroll_row`. **Not yet verified on real WhatsApp:** whether the list moves in response, and whether scrolling can raise WhatsApp's window, have not been measured. If the list does not move, drafting refuses as it would without scrolling.
 4. **It opens a one-to-one chat by link.** It runs `/usr/bin/open -g whatsapp://send?phone=<digits>`. Despite the word `send` in the link, this only opens that chat. No text is passed in the link. `-g` opens it without making WhatsApp the active app, so your keyboard input keeps going to the app you are using, although WhatsApp's window may move up in the window stacking order (see the comment in `pkg/draft/ax/front.go`).
 
 It never sends keyboard or mouse events, never uses AppleScript, never makes WhatsApp the active app, and never touches the Send button or the Chat menu's Send item.
 
-A test enforces this. `pkg/draft/forbidden_test.go` scans every non-test source file in the repository and fails if it finds:
+Tests enforce this. `pkg/draft/forbidden_test.go` and `pkg/draft/bindings_test.go` scan every non-test source file in the repository. For every rule except the forbidden words in the first three items, which are refused even in comments, comments are blanked out first, so commented-out code neither satisfies a rule nor breaks one. The scan fails if it finds:
 
 - any synthetic input or scripting call: `CGEventPost`, `CGEventPostToPid`, `CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent`, `keystroke`, `key code`, `osascript`;
 - anything that brings an app forward: `activateWithOptions`, `.activate(`, `NSApplicationActivate`, `AXRaise`, `kAXRaiseAction`;
 - anything that names or confirms a send: `"Send"`, `AXConfirm`;
-- `AXUIElementPerformAction` with any action other than `kAXPressAction` or `AXScrollToVisible`, or `AXUIElementSetAttributeValue` with any attribute other than `kAXValueAttribute`, or either of them outside `pkg/draft/ax`. The SDK has no constant for `AXScrollToVisible`, so `pkg/draft/ax/ax_darwin.c` defines one, and the test checks that it is defined as that action and nothing else;
-- either action performed anywhere but its own functions in `pkg/draft/ax/ax_darwin.c` (the press in `wa_press_row` and `wa_press_archived`, the scroll in `wa_scroll_row`, one call each), or any of those calls missing;
-- a `#define` or `#undef` of an SDK `kAX` constant, which could make an allowed name mean another action.
+- `AXUIElementPerformAction` or `AXUIElementSetAttributeValue` outside `pkg/draft/ax`, or used other than as a direct call with a constant;
+- one of those calls with a constant the table below does not allow, or outside the C function the table gives for that constant, or more than once there;
+- any of the four C functions in the table named in C anywhere but its one definition in `pkg/draft/ax/ax_darwin.c` and its one prototype in `pkg/draft/ax/ax_darwin.h`, so no C code can call them;
+- any of them called from Go other than by its own method in `pkg/draft/ax` (the table's last column), once. The Go side is read with Go's own parser, not a text search;
+- token pasting (`##`), a `#define` that names `AXUIElement`, a `#define` or `#undef` of an SDK `kAX` constant, or `WA_SCROLL_TO_VISIBLE_ACTION` defined as anything but `CFSTR("AXScrollToVisible")`. The SDK has no constant for that action, so `ax_darwin.c` defines one.
 
-The same test plants each forbidden use in a sample and checks that it is caught, so the scan cannot pass by finding nothing.
+| Call | Constant | Only in the C function | Called only by the Go method |
+|---|---|---|---|
+| `AXUIElementPerformAction` | `kAXPressAction` | `wa_press_row` | `PressChatRow` |
+| `AXUIElementPerformAction` | `kAXPressAction` | `wa_press_archived` | `PressArchived` |
+| `AXUIElementPerformAction` | `WA_SCROLL_TO_VISIBLE_ACTION` (`AXScrollToVisible`) | `wa_scroll_row` | `ScrollRowIntoView` |
+| `AXUIElementSetAttributeValue` | `kAXValueAttribute` | `wa_set_value` | `SetComposerValue` |
+
+The scan also fails if any call, definition, prototype or Go call the table requires is missing, so moving or commenting one out is noticed rather than read as a clean result. The tests plant each forbidden use in a sample and check that it is caught, so the scan cannot pass by finding nothing.
+
+A source scan guards against mistakes, such as a call swapped for another during a refactor. It is not a defence against a determined author, who could hide a call in ways no text scan sees. That is what code review is for.
 
 When drafting refuses
 ---------------------

@@ -2,6 +2,9 @@ package draft
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,43 +37,136 @@ var scrollDefine = regexp.MustCompile(`#define\s+WA_SCROLL_TO_VISIBLE_ACTION\s+(
 // ident matches a C identifier, for the call patterns below.
 const ident = `[A-Za-z_][A-Za-z0-9_]*`
 
-// actionHomes is where each allowed action may be performed: the C function
-// that must contain the call, and how many calls it holds. The press is
-// performed only on a confirmed chat row (wa_press_row) and the Archived
-// entry (wa_press_archived), and the scroll only on a chat row
-// (wa_scroll_row). The real source must have exactly these call sites.
-var actionHomes = map[string]map[string]int{
-	"kAXPressAction":              {"wa_press_row": 1, "wa_press_archived": 1},
-	"WA_SCROLL_TO_VISIBLE_ACTION": {"wa_scroll_row": 1},
+// Where the calls that change WhatsApp may be made. In C, each allowed
+// constant of each Accessibility call may be used only in its home function,
+// as many times as given. The press is performed only on a confirmed chat row
+// (wa_press_row) and on the Archived entry (wa_press_archived), the scroll only
+// on a chat row (wa_scroll_row), and the only value set is the message box's
+// (wa_set_value). The real source must have exactly these call sites.
+var restrictedCalls = []struct {
+	fn    string
+	call  *regexp.Regexp // one call, capturing the constant argument
+	homes map[string]map[string]int
+}{
+	{"AXUIElementPerformAction", performCall, map[string]map[string]int{
+		"kAXPressAction":              {"wa_press_row": 1, "wa_press_archived": 1},
+		"WA_SCROLL_TO_VISIBLE_ACTION": {"wa_scroll_row": 1},
+	}},
+	{"AXUIElementSetAttributeValue", setCall, map[string]map[string]int{
+		"kAXValueAttribute": {"wa_set_value": 1},
+	}},
 }
+
+// goBindings maps each C function that changes WhatsApp to the one method of
+// package ax that may call it, once. In C these functions are named only at
+// their definition in ax_darwin.c and their prototype in ax_darwin.h, so no C
+// code calls them and Go reaches each through its own method alone.
+var goBindings = map[string]string{
+	"wa_press_row":      "PressChatRow",
+	"wa_press_archived": "PressArchived",
+	"wa_scroll_row":     opScroll,
+	"wa_set_value":      opSet,
+}
+
+const (
+	axDir    = "pkg/draft/ax"
+	axCFile  = "pkg/draft/ax/ax_darwin.c"
+	axHFile  = "pkg/draft/ax/ax_darwin.h"
+	axGoFile = "pkg/draft/ax/ax.go"
+)
 
 // appleConstantDirective matches a preprocessor line that defines or undefines
 // one of the SDK's kAX constants, which could turn an allowed name into another action.
 var appleConstantDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*(define|undef)[ \t]+kAX`)
 
-// performCall matches one AXUIElementPerformAction call, capturing its action.
-var performCall = regexp.MustCompile(`AXUIElementPerformAction\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*\)`)
+// defineDirective matches a #define with its continuation lines.
+var defineDirective = regexp.MustCompile(`(?m)^[ \t]*#[ \t]*define\b(?:[^\n]*\\\n)*[^\n]*`)
+
+// performCall and setCall match one call each, capturing the constant argument.
+var (
+	performCall = regexp.MustCompile(`AXUIElementPerformAction\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*\)`)
+	setCall     = regexp.MustCompile(`AXUIElementSetAttributeValue\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*,\s*` + ident + `\s*\)`)
+)
 
 // funcHead matches the start of a C function definition at the start of a
 // line, capturing its name; the body starts at the match's closing brace.
 var funcHead = regexp.MustCompile(`(?m)^[A-Za-z_][A-Za-z0-9_ \t\*]*?\b(` + ident + `)\s*\([^;{}()]*\)\s*\{`)
 
-// actionSite is one AXUIElementPerformAction call: the function holding it
-// ("" if none) and its action.
-type actionSite struct{ fn, action string }
-
-// actionSites returns every AXUIElementPerformAction call in C source text,
-// with the function whose body holds it, found by matching braces.
-func actionSites(text string) []actionSite {
-	type span struct {
-		name       string
-		start, end int
+// isC reports whether rel is a C, Objective-C or header file.
+func isC(rel string) bool {
+	switch filepath.Ext(rel) {
+	case ".c", ".h", ".m":
+		return true
 	}
-	var funcs []span
-	for _, m := range funcHead.FindAllStringSubmatchIndex(text, -1) {
-		depth, end := 0, len(text)
-		for i := m[1] - 1; i < len(text); i++ {
-			switch text[i] {
+	return false
+}
+
+// inAx reports whether rel is in package ax.
+func inAx(rel string) bool { return filepath.ToSlash(filepath.Dir(rel)) == axDir }
+
+// stripComments blanks out // and /* */ comments in C or Go source, keeping
+// string, character and raw string literals and every newline, so offsets and
+// lines still match and commented-out code is not taken for code.
+func stripComments(src string) string {
+	b := []byte(src)
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '"' || b[i] == '\'' || b[i] == '`':
+			i = literalEnd(b, i)
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
+			end := strings.IndexByte(string(b[i:]), '\n')
+			if end < 0 {
+				end = len(b) - i
+			}
+			i = blank(b, i, i+end) - 1
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '*':
+			end := strings.Index(string(b[i+2:]), "*/")
+			stop := len(b)
+			if end >= 0 {
+				stop = i + 2 + end + 2
+			}
+			i = blank(b, i, stop) - 1
+		}
+	}
+	return string(b)
+}
+
+// literalEnd returns the offset of the quote that closes the literal opened at
+// b[start]; a backslash escapes the next byte except in a raw string.
+func literalEnd(b []byte, start int) int {
+	q := b[start]
+	i := start + 1
+	for ; i < len(b) && b[i] != q; i++ {
+		if b[i] == '\\' && q != '`' {
+			i++
+		}
+	}
+	return i
+}
+
+// blank replaces b[from:to] with spaces, keeping newlines, and returns to.
+func blank(b []byte, from, to int) int {
+	for i := from; i < to; i++ {
+		if b[i] != '\n' {
+			b[i] = ' '
+		}
+	}
+	return to
+}
+
+// cFunc is a C function definition: its name and the span of its body.
+type cFunc struct {
+	name       string
+	start, end int
+}
+
+// cFuncs returns the function definitions in C source, found by matching braces.
+func cFuncs(code string) []cFunc {
+	var funcs []cFunc
+	for _, m := range funcHead.FindAllStringSubmatchIndex(code, -1) {
+		depth, end := 0, len(code)
+		for i := m[1] - 1; i < len(code); i++ {
+			switch code[i] {
 			case '{':
 				depth++
 			case '}':
@@ -81,72 +177,179 @@ func actionSites(text string) []actionSite {
 				break
 			}
 		}
-		funcs = append(funcs, span{text[m[2]:m[3]], m[1], end})
+		funcs = append(funcs, cFunc{code[m[2]:m[3]], m[1], end})
 	}
-	var sites []actionSite
-	for _, m := range performCall.FindAllStringSubmatchIndex(text, -1) {
-		site := actionSite{action: text[m[2]:m[3]]}
-		for _, f := range funcs {
-			if m[0] >= f.start && m[0] < f.end {
-				site.fn = f.name
-			}
+	return funcs
+}
+
+// enclosing returns the name of the function whose body holds offset, or "".
+func enclosing(funcs []cFunc, offset int) string {
+	for _, f := range funcs {
+		if offset >= f.start && offset < f.end {
+			return f.name
 		}
-		sites = append(sites, site)
+	}
+	return ""
+}
+
+// callSite is one restricted call in C: the call, its constant and the
+// function holding it ("" if none).
+type callSite struct{ call, constant, fn string }
+
+// callSites returns every restricted call in C code.
+func callSites(code string) []callSite {
+	funcs := cFuncs(code)
+	var sites []callSite
+	for _, r := range restrictedCalls {
+		for _, m := range r.call.FindAllStringSubmatchIndex(code, -1) {
+			sites = append(sites, callSite{r.fn, code[m[2]:m[3]], enclosing(funcs, m[0])})
+		}
 	}
 	return sites
 }
 
-// misplacedActionSites describes each call that is not in a home of its
-// action, or is one more than its home allows.
-func misplacedActionSites(sites []actionSite) []string {
-	var out []string
-	seen := map[actionSite]int{}
-	for _, s := range sites {
-		seen[s]++
-		homes, ok := actionHomes[s.action]
-		switch {
-		case !ok: // reported as a disallowed action
-		case homes[s.fn] == 0:
-			out = append(out, fmt.Sprintf("%s performed in %q, which is not one of its functions", s.action, s.fn))
-		case seen[s] > homes[s.fn]:
-			out = append(out, fmt.Sprintf("%s performed more than %d time(s) in %s", s.action, homes[s.fn], s.fn))
+// homes returns where a call may use a constant, or nil if it may not at all.
+func homes(call, constant string) map[string]int {
+	for _, r := range restrictedCalls {
+		if r.fn == call {
+			return r.homes[constant]
 		}
 	}
-	return out
+	return nil
 }
 
-// missingActionSites describes each allowed call site the source lacks.
-func missingActionSites(sites []actionSite) []string {
-	var out []string
-	for action, homes := range actionHomes {
-		for fn, n := range homes {
-			got := 0
-			for _, s := range sites {
-				if s == (actionSite{fn, action}) {
-					got++
+// boundName matches any of the bound C function names as a whole word.
+var boundName = regexp.MustCompile(`\b(wa_press_row|wa_press_archived|wa_scroll_row|wa_set_value)\b`)
+
+// Kinds of use of a bound name in C.
+const (
+	useDefinition = "definition"
+	usePrototype  = "prototype"
+)
+
+// cBindingUses classifies each use of a bound name in C code: useDefinition
+// (the head of its function definition), usePrototype (a declaration ending in
+// a semicolon) or "other".
+func cBindingUses(code string) map[string][]string {
+	uses := map[string][]string{}
+	defs := map[int]bool{}
+	for _, m := range funcHead.FindAllStringSubmatchIndex(code, -1) {
+		defs[m[2]] = true
+	}
+	proto := regexp.MustCompile(`^\s*\([^;{}()]*\)\s*;`)
+	for _, m := range boundName.FindAllStringSubmatchIndex(code, -1) {
+		name := code[m[2]:m[3]]
+		line := code[strings.LastIndex(code[:m[0]], "\n")+1 : m[0]]
+		kind := "other"
+		switch {
+		case defs[m[0]]:
+			kind = useDefinition
+		case strings.TrimSpace(line) == "int" && proto.MatchString(code[m[1]:]):
+			kind = usePrototype
+		}
+		uses[name] = append(uses[name], kind)
+	}
+	return uses
+}
+
+// goBindingUses returns, for each bound C function, the functions of a Go
+// file that name it as C.<name> ("" for a use outside any function).
+func goBindingUses(src string) (map[string][]string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, 0)
+	if err != nil {
+		return nil, err
+	}
+	uses := map[string][]string{}
+	record := func(n ast.Node, fn string) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == "C" {
+					if _, bound := goBindings[sel.Sel.Name]; bound {
+						uses[sel.Sel.Name] = append(uses[sel.Sel.Name], fn)
+					}
 				}
 			}
-			if got != n {
-				out = append(out, fmt.Sprintf("%s: want %d call(s) in %s, found %d", action, n, fn, got))
+			return true
+		})
+	}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			record(fd, fd.Name.Name)
+		} else {
+			record(d, "")
+		}
+	}
+	return uses, nil
+}
+
+// required describes each call site, definition, prototype or Go binding that
+// a full set of source files (relative path to text) lacks, so deleting or
+// commenting one out is noticed rather than read as a clean result.
+func required(files map[string]string) []string {
+	var out []string
+	sites := map[callSite]int{}
+	defs, protos, goCalls := map[string]int{}, map[string]int{}, map[string]int{}
+	for rel, text := range files {
+		code := stripComments(text)
+		if rel == axGoFile {
+			uses, err := goBindingUses(code)
+			if err != nil {
+				out = append(out, rel+": "+err.Error())
+			}
+			for name, fns := range uses {
+				goCalls[name] += countOf(fns, goBindings[name])
+			}
+		}
+		if !isC(rel) {
+			continue
+		}
+		for _, s := range callSites(code) {
+			sites[s]++
+		}
+		for name, kinds := range cBindingUses(code) {
+			if rel == axCFile {
+				defs[name] += countOf(kinds, useDefinition)
+			}
+			if rel == axHFile {
+				protos[name] += countOf(kinds, usePrototype)
+			}
+		}
+	}
+	out = append(out, missingCallSites(sites)...)
+	for name, method := range goBindings {
+		if defs[name] != 1 || protos[name] != 1 || goCalls[name] != 1 {
+			out = append(out, fmt.Sprintf("%s: want one definition in %s, one prototype in %s and one call from %s; found %d, %d, %d",
+				name, axCFile, axHFile, method, defs[name], protos[name], goCalls[name]))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// missingCallSites reports each home function lacking its restricted calls.
+func missingCallSites(sites map[callSite]int) []string {
+	var out []string
+	for _, r := range restrictedCalls {
+		for constant, fns := range r.homes {
+			for fn, n := range fns {
+				if got := sites[callSite{r.fn, constant, fn}]; got != n {
+					out = append(out, fmt.Sprintf("%s(%s): want %d call(s) in %s, found %d", r.fn, constant, n, fn, got))
+				}
 			}
 		}
 	}
 	return out
 }
 
-// restrictedCalls are the Accessibility calls that change WhatsApp. Each may
-// appear only in pkg/draft/ax, only as a direct call, and only with an
-// allowed constant: the only actions are a press and scrolling an element into
-// view, and the only attribute set is the message box's value (never focus,
-// frontmost or anything else).
-var restrictedCalls = []struct {
-	fn      string
-	allowed []string
-	call    *regexp.Regexp // one call, capturing the constant argument
-}{
-	{"AXUIElementPerformAction", []string{"kAXPressAction", "WA_SCROLL_TO_VISIBLE_ACTION"}, performCall},
-	{"AXUIElementSetAttributeValue", []string{"kAXValueAttribute"},
-		regexp.MustCompile(`AXUIElementSetAttributeValue\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*,\s*` + ident + `\s*\)`)},
+// countOf returns how many elements of xs equal x.
+func countOf(xs []string, x string) int {
+	n := 0
+	for _, v := range xs {
+		if v == x {
+			n++
+		}
+	}
+	return n
 }
 
 // repoRoot walks up from this package to the directory holding go.mod.
@@ -197,6 +400,8 @@ func sourceFiles(t *testing.T, root string) []string {
 }
 
 // violations returns a description of each forbidden use in one file's text.
+// Forbidden tokens are matched in the raw text, comments included; every other
+// rule reads the code with comments blanked out.
 func violations(rel, text string) []string {
 	var out []string
 	lower := strings.ToLower(text)
@@ -205,36 +410,110 @@ func violations(rel, text string) []string {
 			out = append(out, rel+": contains forbidden "+tok)
 		}
 	}
+	code := stripComments(text)
 	for _, r := range restrictedCalls {
-		n := strings.Count(text, r.fn)
+		n := strings.Count(code, r.fn)
 		if n == 0 {
 			continue
 		}
-		if filepath.ToSlash(filepath.Dir(rel)) != "pkg/draft/ax" {
-			out = append(out, rel+": "+r.fn+" outside pkg/draft/ax")
+		if !inAx(rel) {
+			out = append(out, rel+": "+r.fn+" outside "+axDir)
 			continue
 		}
-		calls := r.call.FindAllStringSubmatch(text, -1)
-		if len(calls) != n {
+		if len(r.call.FindAllString(code, -1)) != n {
 			out = append(out, rel+": "+r.fn+" used other than as a direct call with a constant")
 		}
-		for _, c := range calls {
-			if !slices.Contains(r.allowed, c[1]) {
-				out = append(out, rel+": "+r.fn+" with "+c[1])
+	}
+	if isC(rel) {
+		out = append(out, cViolations(rel, code)...)
+	}
+	if filepath.Ext(rel) == ".go" {
+		out = append(out, goViolations(rel, code)...)
+	}
+	return out
+}
+
+// cViolations applies the rules for C, Objective-C and header files.
+func cViolations(rel, code string) []string {
+	out := callSiteViolations(rel, code)
+	out = append(out, cBindingViolations(rel, code)...)
+	return append(out, preprocessorViolations(rel, code)...)
+}
+
+// callSiteViolations reports each restricted call with a constant it may not
+// use, outside that constant's home functions, or beyond their count.
+func callSiteViolations(rel, code string) []string {
+	var out []string
+	seen := map[callSite]int{}
+	for _, s := range callSites(code) {
+		seen[s]++
+		h := homes(s.call, s.constant)
+		switch {
+		case h == nil:
+			out = append(out, fmt.Sprintf("%s: %s with %s", rel, s.call, s.constant))
+		case h[s.fn] == 0:
+			out = append(out, fmt.Sprintf("%s: %s with %s in %q, which is not one of its functions", rel, s.call, s.constant, s.fn))
+		case seen[s] > h[s.fn]:
+			out = append(out, fmt.Sprintf("%s: %s with %s more than %d time(s) in %s", rel, s.call, s.constant, h[s.fn], s.fn))
+		}
+	}
+	return out
+}
+
+// cBindingViolations reports each use of a bound name in C other than its one
+// definition in ax_darwin.c and its one prototype in ax_darwin.h.
+func cBindingViolations(rel, code string) []string {
+	var out []string
+	for name, kinds := range cBindingUses(code) {
+		counts := map[string]int{}
+		for _, k := range kinds {
+			counts[k]++
+			ok := counts[k] == 1 && (k == useDefinition && rel == axCFile || k == usePrototype && rel == axHFile)
+			if !ok {
+				out = append(out, fmt.Sprintf("%s: %s named other than at its one definition in %s and its prototype in %s",
+					rel, name, axCFile, axHFile))
 			}
 		}
 	}
-	if filepath.ToSlash(filepath.Dir(rel)) == "pkg/draft/ax" {
-		for _, m := range misplacedActionSites(actionSites(text)) {
-			out = append(out, rel+": "+m)
+	return out
+}
+
+// preprocessorViolations reports token pasting, macros that name AXUIElement,
+// redefined SDK constants and a scroll constant defined as another action.
+func preprocessorViolations(rel, code string) []string {
+	var out []string
+	if strings.Contains(code, "##") {
+		out = append(out, rel+": token pasting (##)")
+	}
+	for _, d := range defineDirective.FindAllString(code, -1) {
+		if strings.Contains(d, "AXUIElement") {
+			out = append(out, rel+": a macro that names AXUIElement: "+strings.TrimSpace(d))
 		}
 	}
-	if appleConstantDirective.MatchString(text) {
+	if appleConstantDirective.MatchString(code) {
 		out = append(out, rel+": defines or undefines an SDK kAX constant")
 	}
-	for _, m := range scrollDefine.FindAllString(text, -1) {
+	for _, m := range scrollDefine.FindAllString(code, -1) {
 		if strings.TrimSpace(m) != scrollDefinition {
 			out = append(out, rel+": WA_SCROLL_TO_VISIBLE_ACTION defined as other than AXScrollToVisible")
+		}
+	}
+	return out
+}
+
+// goViolations applies the binding rule to a Go file: each bound C function is
+// named only by its own method in package ax, once.
+func goViolations(rel, code string) []string {
+	uses, err := goBindingUses(code)
+	if err != nil {
+		return []string{rel + ": cannot parse: " + err.Error()}
+	}
+	var out []string
+	for name, fns := range uses {
+		for i, fn := range fns {
+			if !inAx(rel) || fn != goBindings[name] || i > 0 {
+				out = append(out, fmt.Sprintf("%s: C.%s used in %q; only %s in %s may call it, once", rel, name, fn, goBindings[name], axDir))
+			}
 		}
 	}
 	return out
@@ -243,16 +522,6 @@ func violations(rel, text string) []string {
 // inFunc wraps body in a C function definition named name.
 func inFunc(name, body string) string {
 	return "int " + name + "(AXUIElementRef list, const char *description) {\n\t" + body + "\n}\n"
-}
-
-// TestActionSitesMustAllBePresent: the scan of the real source requires each allowed call site,
-// so moving or deleting one is noticed rather than read as a clean result.
-func TestActionSitesMustAllBePresent(t *testing.T) {
-	all := inFunc("wa_press_row", "AXUIElementPerformAction(m, kAXPressAction);") +
-		inFunc("wa_press_archived", "AXUIElementPerformAction(m, kAXPressAction);") +
-		inFunc("wa_scroll_row", "AXUIElementPerformAction(m, WA_SCROLL_TO_VISIBLE_ACTION);")
-	require.Empty(t, missingActionSites(actionSites(all)))
-	require.NotEmpty(t, missingActionSites(actionSites(inFunc("wa_press_row", "AXUIElementPerformAction(m, kAXPressAction);"))))
 }
 
 func TestNoForbiddenAPIs(t *testing.T) {
@@ -267,15 +536,15 @@ func TestNoForbiddenAPIs(t *testing.T) {
 		require.Contains(t, files, filepath.FromSlash(want), "walk missed %s", want)
 	}
 	var bad []string
-	var sites []actionSite
+	all := map[string]string{}
 	for _, rel := range files {
 		b, err := os.ReadFile(filepath.Join(root, rel))
 		require.NoError(t, err)
-		bad = append(bad, violations(rel, string(b))...)
-		sites = append(sites, actionSites(string(b))...)
+		all[filepath.ToSlash(rel)] = string(b)
+		bad = append(bad, violations(filepath.ToSlash(rel), string(b))...)
 	}
 	require.Empty(t, bad)
-	require.Empty(t, missingActionSites(sites))
+	require.Empty(t, required(all))
 }
 
 // TestViolationsCatchesEachRule proves the checker can fail: each planted use is reported.
@@ -284,45 +553,52 @@ func TestViolationsCatchesEachRule(t *testing.T) {
 		require.NotEmpty(t, violations("pkg/x/a.go", "// "+tok+"\n"), tok)
 	}
 	require.NotEmpty(t, violations("pkg/x/a.c", inFunc("wa_press_row", "AXUIElementPerformAction(el, kAXPressAction);")), "outside ax")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", "AXUIElementPerformAction(el, kAXShowMenuAction);")),
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_press_row", "AXUIElementPerformAction(el, kAXShowMenuAction);")),
 		"other action")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", "AXUIElementPerformAction(el, action);")), "variable action")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", `AXUIElementPerformAction(el, CFSTR("AXPress"));`)),
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_press_row", "AXUIElementPerformAction(el, action);")), "variable action")
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_press_row", `AXUIElementPerformAction(el, CFSTR("AXPress"));`)),
 		"indirect action")
 	press := "rc = AXUIElementPerformAction(match, kAXPressAction);"
 	scroll := "rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);"
-	require.Empty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", press)))
-	require.Empty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_archived", press)))
-	require.Empty(t, violations("pkg/draft/ax/a.c", inFunc("wa_scroll_row", scroll)))
+	require.Empty(t, violations(axCFile, inFunc("wa_press_row", press)))
+	require.Empty(t, violations(axCFile, inFunc("wa_press_archived", press)))
+	require.Empty(t, violations(axCFile, inFunc("wa_scroll_row", scroll)))
 	require.NotEmpty(t, violations("pkg/x/a.c", inFunc("wa_scroll_row", scroll)), "scroll outside ax")
 
 	// Each action only where it belongs, so one cannot be swapped for the other.
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_scroll_row", press)), "press where the scroll belongs")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", scroll)), "scroll where a press belongs")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("helper", press)), "press in another function")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("helper", scroll)), "scroll in another function")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", press), "press outside any function")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_press_row", press+"\n\t"+press)), "two presses in one function")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", inFunc("wa_scroll_row", scroll)+inFunc("wa_scroll_row", scroll)),
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_scroll_row", press)), "press where the scroll belongs")
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_press_row", scroll)), "scroll where a press belongs")
+	require.NotEmpty(t, violations(axCFile, inFunc("helper", press)), "press in another function")
+	require.NotEmpty(t, violations(axCFile, inFunc("helper", scroll)), "scroll in another function")
+	require.NotEmpty(t, violations(axCFile, press), "press outside any function")
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_press_row", press+"\n\t"+press)), "two presses in one function")
+	require.NotEmpty(t, violations(axCFile, inFunc("wa_scroll_row", scroll)+inFunc("wa_scroll_row", scroll)),
 		"two scroll functions")
 
-	require.Empty(t, violations("pkg/draft/ax/a.c", scrollDefinition))
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `#define WA_SCROLL_TO_VISIBLE_ACTION CFSTR("AXShowMenu")`),
+	require.Empty(t, violations(axCFile, scrollDefinition))
+	require.NotEmpty(t, violations(axCFile, `#define WA_SCROLL_TO_VISIBLE_ACTION CFSTR("AXShowMenu")`),
 		"scroll constant redefined as another action")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `#define WA_SCROLL_TO_VISIBLE_ACTION kAXPickAction`),
+	require.NotEmpty(t, violations(axCFile, `#define WA_SCROLL_TO_VISIBLE_ACTION kAXPickAction`),
 		"scroll constant redefined as another action")
 	// Apple's constants cannot be redefined either.
 	for _, def := range []string{`#define kAXPressAction CFSTR("AXShowMenu")`, "#undef kAXPressAction", "#  define kAXValueAttribute x"} {
-		require.NotEmpty(t, violations("pkg/draft/ax/a.c", def), def)
+		require.NotEmpty(t, violations(axCFile, def), def)
 	}
 
 	setValue := "AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);"
 	require.NotEmpty(t, violations("pkg/x/a.c", setValue), "set outside ax")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", "AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanTrue);"),
+	require.NotEmpty(t, violations(axCFile, "AXUIElementSetAttributeValue(el, kAXFocusedAttribute, kCFBooleanTrue);"),
 		"other attribute")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", "AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);"),
+	require.NotEmpty(t, violations(axCFile, "AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);"),
 		"frontmost")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", "AXUIElementSetAttributeValue(el, attr, s);"), "variable attribute")
-	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `AXUIElementSetAttributeValue(el, CFSTR("AXValue"), s);`), "indirect attribute")
-	require.Empty(t, violations("pkg/draft/ax/a.c", setValue))
+	require.NotEmpty(t, violations(axCFile, "AXUIElementSetAttributeValue(el, attr, s);"), "variable attribute")
+	require.NotEmpty(t, violations(axCFile, `AXUIElementSetAttributeValue(el, CFSTR("AXValue"), s);`), "indirect attribute")
+	require.Empty(t, violations(axCFile, inFunc("wa_set_value", setValue)))
+	require.NotEmpty(t, violations(axCFile, setValue), "set outside any function")
+}
+
+func replaceOnce(t *testing.T, s, from, to string) string {
+	t.Helper()
+	require.Equal(t, 1, strings.Count(s, from), "%q", from)
+	return strings.Replace(s, from, to, 1)
 }

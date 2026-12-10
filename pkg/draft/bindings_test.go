@@ -1,0 +1,157 @@
+package draft
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Planted sources for the binding rules. Each is a complete, allowed version of
+// the files the rules cover; the tests change one thing at a time.
+const (
+	plantedGo = `package ax
+
+func (a *App) PressChatRow(name string) error     { return toError(C.wa_press_row(list, cs)) }
+func (a *App) PressArchived() error               { return toError(C.wa_press_archived(list)) }
+func (a *App) ScrollRowIntoView(name string) error { return toError(C.wa_scroll_row(list, cs)) }
+func (a *App) SetComposerValue(text string) error  { return toError(C.wa_set_value(el, cs, n)) }
+`
+	plantedH = `int wa_set_value(AXUIElementRef el, const char *utf8, long len);
+int wa_press_row(AXUIElementRef list, const char *description);
+int wa_scroll_row(AXUIElementRef list, const char *description);
+int wa_press_archived(AXUIElementRef list);
+`
+)
+
+var plantedC = inFunc("wa_set_value", "AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);") +
+	inFunc("wa_press_row", "rc = AXUIElementPerformAction(match, kAXPressAction);") +
+	inFunc("wa_scroll_row", "rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);") +
+	inFunc("wa_press_archived", "rc = AXUIElementPerformAction(target, kAXPressAction);")
+
+const (
+	axGo = "pkg/draft/ax/ax.go"
+	axC  = "pkg/draft/ax/ax_darwin.c"
+	axH  = "pkg/draft/ax/ax_darwin.h"
+)
+
+func planted() map[string]string {
+	return map[string]string{axGo: plantedGo, axC: plantedC, axH: plantedH}
+}
+
+// allViolations runs violations over every file of a planted source set.
+func allViolations(files map[string]string) []string {
+	var out []string
+	for rel, text := range files {
+		out = append(out, violations(rel, text)...)
+	}
+	return out
+}
+
+// TestPlantedSourcesAreClean: the planted sources pass, so each failure below is caused by its
+// one change.
+func TestPlantedSourcesAreClean(t *testing.T) {
+	require.Empty(t, allViolations(planted()))
+	require.Empty(t, required(planted()))
+}
+
+// TestGoBindingCatchesEachRule: each C function that changes WhatsApp is called only by its own
+// Go method, once. Swapping one call for another, one layer above the C checks, is caught.
+func TestGoBindingCatchesEachRule(t *testing.T) {
+	swap := func(from, to string) map[string]string {
+		f := planted()
+		f[axGo] = replaceOnce(t, f[axGo], from, to)
+		return f
+	}
+	require.NotEmpty(t, allViolations(swap("C.wa_scroll_row(list, cs)", "C.wa_press_row(list, cs)")),
+		"ScrollRowIntoView calling the press")
+	require.NotEmpty(t, allViolations(swap("C.wa_press_archived(list)", "C.wa_press_row(list, cs)")),
+		"PressArchived calling the row press")
+	require.NotEmpty(t, allViolations(swap("C.wa_set_value(el, cs, n)", "C.wa_press_row(list, cs)")),
+		"SetComposerValue calling the press")
+	require.NotEmpty(t, allViolations(swap("return toError(C.wa_press_row(list, cs))",
+		"_ = C.wa_press_row(list, cs); return toError(C.wa_press_row(list, cs))")), "two calls in one method")
+
+	f := planted()
+	f["pkg/draft/ax/other.go"] = "package ax\n\nfunc helper() { C.wa_press_row(list, cs) }\n"
+	require.NotEmpty(t, allViolations(f), "called from another function")
+	f = planted()
+	f["pkg/draft/ax/other.go"] = "package ax\n\nvar press = C.wa_press_row\n"
+	require.NotEmpty(t, allViolations(f), "taken outside any function")
+	f = planted()
+	f["pkg/other/x.go"] = "package other\n\nfunc (a *App) PressChatRow() { C.wa_press_row(list, cs) }\n"
+	require.NotEmpty(t, allViolations(f), "a method of the same name in another package")
+
+	// Required: deleting or commenting out a call is noticed.
+	require.NotEmpty(t, required(swap("return toError(C.wa_scroll_row(list, cs))", "return nil")), "scroll call deleted")
+	require.NotEmpty(t, required(swap("return toError(C.wa_scroll_row(list, cs))", "return nil // C.wa_scroll_row(list, cs)")),
+		"scroll call commented out")
+}
+
+// TestCBindingCatchesEachRule: in C, the four functions are named only at their definition in
+// ax_darwin.c and their prototype in ax_darwin.h, so only Go can call them; and each
+// Accessibility call that changes WhatsApp is performed only in its own function.
+func TestCBindingCatchesEachRule(t *testing.T) {
+	addC := func(extra string) map[string]string {
+		f := planted()
+		f[axC] += extra
+		return f
+	}
+	require.NotEmpty(t, allViolations(addC(inFunc("helper", "return wa_press_row(list, description);"))), "C calling the press")
+	require.NotEmpty(t, allViolations(addC("static int (*p)(AXUIElementRef, const char *) = wa_scroll_row;\n")),
+		"C taking the scroll's address")
+	require.NotEmpty(t, allViolations(addC(inFunc("wa_press_row", "return 0;"))), "a second definition")
+	f := planted()
+	f["pkg/draft/ax/extra.c"] = inFunc("wa_set_value", "return 0;")
+	require.NotEmpty(t, allViolations(f), "a definition in another file")
+	f = planted()
+	f["pkg/draft/ax/extra.h"] = "int wa_press_row(AXUIElementRef list, const char *description);\n"
+	require.NotEmpty(t, allViolations(f), "a prototype in another header")
+	f = planted()
+	f[axH] += "#define PRESS wa_press_row\n"
+	require.NotEmpty(t, allViolations(f), "a macro naming the press")
+
+	require.NotEmpty(t, allViolations(addC(inFunc("helper",
+		"AXUIElementSetAttributeValue(el, kAXValueAttribute, s);"))), "setting a value outside wa_set_value")
+	require.NotEmpty(t, allViolations(addC(inFunc("wa_scroll_row2",
+		"rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);"))), "scrolling outside wa_scroll_row")
+
+	// Required: deleting or commenting out a definition, a prototype or a call is noticed.
+	for _, c := range []struct{ file, from, to string }{
+		{axC, "int wa_scroll_row(", "int wa_scroll_rows("},
+		{axH, "int wa_press_archived(AXUIElementRef list);", ""},
+		{axH, "int wa_press_archived(AXUIElementRef list);", "// int wa_press_archived(AXUIElementRef list);"},
+		{axC, "rc = AXUIElementPerformAction(target, kAXPressAction);", "/* rc = AXUIElementPerformAction(target, kAXPressAction); */"},
+		{axC, "AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);", "// set"},
+	} {
+		f := planted()
+		f[c.file] = replaceOnce(t, f[c.file], c.from, c.to)
+		require.NotEmpty(t, required(f), "%s: %q -> %q", c.file, c.from, c.to)
+	}
+}
+
+// TestPreprocessorRules: token pasting and macros that wrap an Accessibility call are refused,
+// so neither can assemble a call the scan does not see.
+func TestPreprocessorRules(t *testing.T) {
+	for _, src := range []string{
+		"#define CAT(a, b) a##b\n",
+		"#define PRESS(e) AXUIElementPerformAction(e, kAXPressAction)\n",
+		"#define SET \\\n\tAXUIElementSetAttributeValue\n",
+		"#define REF AXUIElementRef\n",
+	} {
+		require.NotEmpty(t, violations(axC, src), src)
+	}
+	require.Empty(t, violations(axC, scrollDefinition+"\n"))
+}
+
+// TestCommentsAreNotCode: text inside comments neither satisfies nor breaks a rule, and a string
+// that looks like a comment opener does not hide the code after it.
+func TestCommentsAreNotCode(t *testing.T) {
+	require.Equal(t, "a     \nb", stripComments("a // c\nb"))
+	require.Equal(t, "a       b", stripComments("a /*c*/ b"))
+	require.Equal(t, `x = "http://y"; z`, stripComments(`x = "http://y"; z`))
+	require.Equal(t, `c = '"'; d     `, stripComments(`c = '"'; d // e`))
+	require.Equal(t, "s := `/*` + t", stripComments("s := `/*` + t"))
+	require.Equal(t, "  \n\n  ", stripComments("/*\n\n*/"), "newlines kept")
+	require.NotEmpty(t, violations(axC, `const char *u = "http://x"; AXUIElementPerformAction(el, kAXShowMenuAction);`),
+		"code after a string holding //")
+}

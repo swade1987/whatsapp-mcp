@@ -42,8 +42,12 @@ const (
 	nameHidden   = "Hidden Group"
 )
 
-// opPress is the fake's log name for PressChatRow.
-const opPress = "PressChatRow"
+// Log names of fake calls used in several tests.
+const (
+	opPress  = "PressChatRow"
+	opScroll = "ScrollRowIntoView"
+	opSet    = "SetComposerValue"
+)
 
 // otherApp is the bundle id of an app that is not WhatsApp.
 const otherApp = "com.example.Editor"
@@ -96,6 +100,11 @@ type fakeApp struct {
 	// every read once a row has been pressed, so the list never settles.
 	churnAfterPress bool
 	arrived         int
+	// scrollLimit, when set, is a hard cap on scrolls: one more calls
+	// fatal, so a loop that never ends fails the test instead of hanging it.
+	scrollLimit int
+	scrolls     int
+	fatal       func(format string, args ...any)
 }
 
 func (a *fakeApp) record(ui int, op, arg string) error {
@@ -197,7 +206,7 @@ func (u *fakeUI) ComposerValue() (string, error) {
 func (u *fakeUI) SetComposerValue(s string) error {
 	u.app.mu.Lock()
 	defer u.app.mu.Unlock()
-	if err := u.app.record(u.id, "SetComposerValue", s); err != nil {
+	if err := u.app.record(u.id, opSet, s); err != nil {
 		return err
 	}
 	if u.app.setFilter != nil {
@@ -231,8 +240,12 @@ func (u *fakeUI) rows() []string {
 func (u *fakeUI) ScrollRowIntoView(name string) error {
 	u.app.mu.Lock()
 	defer u.app.mu.Unlock()
-	if err := u.app.record(u.id, "ScrollRowIntoView", name); err != nil {
+	if err := u.app.record(u.id, opScroll, name); err != nil {
 		return err
+	}
+	u.app.scrolls++
+	if u.app.scrollLimit > 0 && u.app.scrolls > u.app.scrollLimit {
+		u.app.fatal("more than %d scrolls: a scroll loop does not end", u.app.scrollLimit)
 	}
 	rows := u.rows()
 	i := slices.Index(rows, name)
@@ -462,7 +475,7 @@ func TestRefusesWithoutWindowBeforeNavigating(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "open a WhatsApp window")
 		assert.False(t, h.navigated(), "chat %d: navigated without a window", id)
-		assert.False(t, h.app.called("SetComposerValue"))
+		assert.False(t, h.app.called(opSet))
 	}
 }
 
@@ -474,7 +487,7 @@ func TestRefusesWhenFrontmostAndActive(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "try again")
 	assert.False(t, h.navigated())
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestRefusesWhenIdleUnreadableAndFrontmost(t *testing.T) {
@@ -518,7 +531,7 @@ func TestRefusesWhenSavedDraftExists(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsent draft")
 	assert.False(t, h.app.called("OpenLink"))
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestRefusesWhenSavedDraftUnreadable(t *testing.T) {
@@ -527,7 +540,7 @@ func TestRefusesWhenSavedDraftUnreadable(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsent draft")
 	assert.False(t, h.app.called("OpenLink"))
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestRefusesWhenComposerHasText(t *testing.T) {
@@ -536,7 +549,7 @@ func TestRefusesWhenComposerHasText(t *testing.T) {
 	_, err := h.draft(idTeam, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already has text")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 	assert.Equal(t, "the user's half-written reply", h.app.composers[nameTeam])
 }
 
@@ -558,7 +571,7 @@ func TestTitleTimeoutLeavesComposerAlone(t *testing.T) {
 	assert.Contains(t, err.Error(), "did not open")
 	ops := h.app.ops()
 	assert.Less(t, lastIndexOf(ops, "ComposerValue"), indexOf(ops, "OpenLink"), "box read after the failed navigation: %v", ops)
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestTitleMatchIgnoresDirectionMarks(t *testing.T) {
@@ -574,7 +587,7 @@ func TestTitleMatchIgnoresDirectionMarks(t *testing.T) {
 	h.app.rowTitle[lrm+name+lrm] = "Zoe 🎉 \"Q\""
 	_, err = h.draft(idMarked, "x")
 	require.Error(t, err)
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestArchivedGroupPressesArchivedThenRow(t *testing.T) {
@@ -594,7 +607,7 @@ func TestNotVisibleGroupError(t *testing.T) {
 	_, err := h.draft(idHidden, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not visible in WhatsApp's chat list; open or pin it and ask again")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestAmbiguousRowRefuses(t *testing.T) {
@@ -603,7 +616,7 @@ func TestAmbiguousRowRefuses(t *testing.T) {
 	_, err := h.draft(idTeam, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "more than one")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestReadBackMismatchIsError(t *testing.T) {
@@ -614,7 +627,7 @@ func TestReadBackMismatchIsError(t *testing.T) {
 	assert.Contains(t, err.Error(), `"hell"`)
 	n := 0
 	for _, o := range h.app.ops() {
-		if o == "SetComposerValue" {
+		if o == opSet {
 			n++
 		}
 	}
@@ -628,7 +641,7 @@ func TestWindowChurnReportedAsChange(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "WhatsApp's window changed while drafting; try again")
 	assert.NotContains(t, err.Error(), "not running")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestErrorsNameTheFix(t *testing.T) {
@@ -760,7 +773,7 @@ func TestChatSwitchBeforeSetRefuses(t *testing.T) {
 	_, err := h.draft(idTeam, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "switched")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 	assert.Empty(t, h.app.composers[nameSomebody])
 }
 
@@ -768,7 +781,7 @@ func TestChatSwitchAfterSetReported(t *testing.T) {
 	h := newHarness(t)
 	h.app.afterRead = func(a *fakeApp) {
 		for _, c := range a.log {
-			if c.op == "SetComposerValue" { // the read-back
+			if c.op == opSet { // the read-back
 				a.title = nameSomebody
 			}
 		}
@@ -776,7 +789,7 @@ func TestChatSwitchAfterSetReported(t *testing.T) {
 	_, err := h.draft(idTeam, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "switched")
-	assert.True(t, h.app.called("SetComposerValue"), "the switch must come after the set to test the post-set check")
+	assert.True(t, h.app.called(opSet), "the switch must come after the set to test the post-set check")
 }
 
 func TestRefusesWhenChatListMissing(t *testing.T) {
@@ -789,7 +802,7 @@ func TestRefusesWhenChatListMissing(t *testing.T) {
 			"WhatsApp isn't showing its chat list (it may be locked or on another screen); open or unlock it and ask again")
 		assert.False(t, h.navigated(), "chat %d: navigated while the chat list was missing", id)
 		assert.False(t, h.app.called("ChatTitle"))
-		assert.False(t, h.app.called("SetComposerValue"))
+		assert.False(t, h.app.called(opSet))
 	}
 }
 
@@ -826,7 +839,7 @@ func TestTitleTimeoutChurnWording(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "WhatsApp's window changed while drafting")
 	assert.NotContains(t, err.Error(), "not running")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 func TestRowPathRefusesWhenSavedDraftExists(t *testing.T) {
@@ -838,7 +851,7 @@ func TestRowPathRefusesWhenSavedDraftExists(t *testing.T) {
 		assert.Contains(t, err.Error(), "unsent draft")
 		assert.Contains(t, err.Error(), "send or clear it")
 		assert.False(t, h.navigated(), "chat %d: navigated despite a saved draft", id)
-		assert.False(t, h.app.called("SetComposerValue"))
+		assert.False(t, h.app.called(opSet))
 	}
 }
 
@@ -849,7 +862,7 @@ func TestRowPathRefusesWhenSavedDraftUnreadable(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsent draft")
 	assert.False(t, h.navigated())
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 // TestLaggingDraftRestoreIsNotOverwritten models WhatsApp restoring a chat's
@@ -870,7 +883,7 @@ func TestLaggingDraftRestoreIsNotOverwritten(t *testing.T) {
 			require.Error(t, err)
 			assert.False(t, out.Verified)
 			assert.Contains(t, err.Error(), "already has text")
-			assert.False(t, h.app.called("SetComposerValue"), "set over a restoring draft")
+			assert.False(t, h.app.called(opSet), "set over a restoring draft")
 			assert.Equal(t, "the user's restored text", h.app.composers[nameTeam])
 		})
 	}
@@ -920,7 +933,7 @@ func TestLinkPathRefusesWhenOpenBoxHasText(t *testing.T) {
 	assert.Contains(t, err.Error(), "has text")
 	assert.Contains(t, err.Error(), "send or clear it")
 	assert.False(t, h.app.called("OpenLink"))
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 	assert.Equal(t, "the user half-way through a reply", h.app.composers["Alice (work)"])
 }
 
@@ -954,7 +967,7 @@ func TestGuardsRecheckedUnderTheLock(t *testing.T) {
 		assert.Contains(t, err.Error(), "WhatsApp is the frontmost app")
 		assert.Equal(t, 2, calls, "checked before and under the lock")
 		assert.False(t, h.navigated())
-		assert.False(t, h.app.called("SetComposerValue"))
+		assert.False(t, h.app.called(opSet))
 	})
 	t.Run("window closed", func(t *testing.T) {
 		h := newHarness(t)
@@ -966,7 +979,7 @@ func TestGuardsRecheckedUnderTheLock(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "open a WhatsApp window")
 		assert.False(t, h.navigated())
-		assert.False(t, h.app.called("SetComposerValue"))
+		assert.False(t, h.app.called(opSet))
 	})
 }
 
@@ -1003,7 +1016,7 @@ func TestScrollsToGroupBelowTheVisibleRows(t *testing.T) {
 	assert.True(t, out.Verified)
 	assert.Equal(t, "hello group", h.app.composers[nameHidden])
 	assert.Equal(t, []string{nameHidden}, h.app.pressed(), "only the chat's row is pressed")
-	assert.True(t, h.app.called("ScrollRowIntoView"))
+	assert.True(t, h.app.called(opScroll))
 	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back to where it was")
 }
 
@@ -1031,7 +1044,7 @@ func TestScrollToMissingChatStopsAtTheEnd(t *testing.T) {
 	assert.Empty(t, h.app.pressed(), "nothing is pressed")
 	assert.Equal(t, 30-8, h.app.maxOff, "the list is searched to its end")
 	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 // TestScrollThatDoesNothingRefuses: if WhatsApp ignores the scroll, drafting refuses as before
@@ -1047,7 +1060,7 @@ func TestScrollThatDoesNothingRefuses(t *testing.T) {
 	assert.Empty(t, h.app.pressed())
 	n := 0
 	for _, o := range h.app.ops() {
-		if o == "ScrollRowIntoView" {
+		if o == opScroll {
 			n++
 		}
 	}
@@ -1084,7 +1097,7 @@ func TestScrollStopsWhenTheUserComesToWhatsApp(t *testing.T) {
 	assert.Contains(t, err.Error(), "WhatsApp is the frontmost app")
 	assert.Empty(t, h.app.pressed())
 	assert.Equal(t, 3, h.app.mainOff, "no scrolling once the user is in WhatsApp")
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 // TestScrollRefusesTwoRowsWithTheName: rows found by scrolling get the same uniqueness check
@@ -1111,7 +1124,7 @@ func TestScrollsTheArchivedList(t *testing.T) {
 	assert.True(t, out.Verified)
 	assert.Equal(t, []string{nameOldGroup}, h.app.pressed())
 	ops := h.app.ops()
-	assert.Less(t, indexOf(ops, "PressArchived"), indexOf(ops, "ScrollRowIntoView"), "Archived is opened before scrolling: %v", ops)
+	assert.Less(t, indexOf(ops, "PressArchived"), indexOf(ops, opScroll), "Archived is opened before scrolling: %v", ops)
 	assert.Equal(t, 0, h.app.archOff, "the archived list is scrolled back")
 	assert.Equal(t, 0, h.app.mainOff, "the main list is not scrolled")
 }
@@ -1126,14 +1139,14 @@ func TestScrollErrorStops(t *testing.T) {
 	h.app.onScroll = func(a *fakeApp) {
 		n++
 		if n == 3 {
-			a.errs["ScrollRowIntoView"] = ax.AXError(-25204)
+			a.errs[opScroll] = ax.AXError(-25204)
 		}
 	}
 	_, err := h.draft(idHidden, "x")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "scroll the chat list")
 	assert.Empty(t, h.app.pressed())
-	assert.False(t, h.app.called("SetComposerValue"))
+	assert.False(t, h.app.called(opSet))
 }
 
 // TestVisibleRowIsNotScrolledTo: a row already on screen is pressed without any scrolling.
@@ -1142,7 +1155,7 @@ func TestVisibleRowIsNotScrolledTo(t *testing.T) {
 	h.app.shown = 4
 	_, err := h.draft(idTeam, "x")
 	require.NoError(t, err)
-	assert.False(t, h.app.called("ScrollRowIntoView"))
+	assert.False(t, h.app.called(opScroll))
 }
 
 // TestScrollBackStopsWhenTheUserComesToWhatsApp: scrolling back is not done under a user who has
@@ -1171,6 +1184,7 @@ func TestScrollBackIsBoundedOnAListThatNeverSettles(t *testing.T) {
 	h.app.mainRows = longList(30, nameHidden, "Filler after")
 	h.app.shown = 8
 	h.app.churnAfterPress = true
+	h.app.scrollLimit, h.app.fatal = 1000, t.Fatalf
 	out, err := h.draft(idHidden, "x")
 	require.NoError(t, err)
 	assert.True(t, out.Verified)
@@ -1179,7 +1193,7 @@ func TestScrollBackIsBoundedOnAListThatNeverSettles(t *testing.T) {
 		switch c.op {
 		case opPress:
 			down, back = back, 0 // scrolls so far were the search
-		case "ScrollRowIntoView":
+		case opScroll:
 			back++
 		}
 	}
