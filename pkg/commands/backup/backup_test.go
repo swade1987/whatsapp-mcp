@@ -160,8 +160,12 @@ func runTranscribing(t *testing.T, bin string, optOut bool, args ...string) bool
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
+	off := strings.Contains(string(out), `"msg":"backup: transcription off"`) &&
+		strings.Contains(string(out), filepath.Join(state, "no-backup-transcription")+" exists")
 	_, err = os.Stat(ran)
-	return err == nil
+	ffmpegRan := err == nil
+	require.Equal(t, !ffmpegRan, off, "the log says transcription is off exactly when it was:\n%s", out)
+	return ffmpegRan
 }
 
 // The hourly job runs backup with no flags, so a file in the state directory is how you turn its

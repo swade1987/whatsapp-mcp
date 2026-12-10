@@ -185,13 +185,13 @@ After each run has saved its copy, it transcribes up to 20 voice notes that have
 
 Transcription never fails a run. If a tool or the model is missing, the messages are still backed up, and when voice notes are waiting the run logs a warning with `"msg":"backup: transcription unavailable"` and the reason (for example `whisper model not found at <path>`), and the voice notes wait for a later run.
 
-Because the job runs under the launcher's grant, `ffmpeg` and `whisper-cli` also run with Full Disk Access while they transcribe. If you would rather the hourly job did not transcribe at all, create an empty file named `no-backup-transcription` in the state directory:
+Because the job runs under the launcher's grant, `ffmpeg` and `whisper-cli` also run with Full Disk Access while they transcribe. If you would rather the hourly job did not transcribe at all, run:
 
 ```console
-touch ~/Library/Application\ Support/whatsapp-mcp/no-backup-transcription
+whatsapp-mcp setup --skip-model --skip-clients --skip-backup --no-backup-transcription
 ```
 
-From the next run on, the backup skips voice notes and starts neither `ffmpeg` nor `whisper-cli`. The messages are still backed up and transcripts you already have stay, but new voice notes wait untranscribed until you delete the file. The MCP server does not read this file, so `read_chat` still transcribes voice notes with the model. The file only sets the default: a run you start yourself with `--max-transcriptions` uses the number you give.
+This creates an empty file named `no-backup-transcription` in the state directory; creating it yourself with `touch` does the same. From the next run on, the backup skips voice notes, starts neither `ffmpeg` nor `whisper-cli`, and logs `"msg":"backup: transcription off"` with the file's path. The messages are still backed up and transcripts you already have stay, but new voice notes wait untranscribed until the file is gone. To turn transcription back on, run setup with `--backup-transcription` in place of `--no-backup-transcription`, or delete the file. Every setup run says which way it is set. The MCP server does not read this file, so `read_chat` still transcribes voice notes with the model. The file only sets the default: a run you start yourself with `--max-transcriptions` uses the number you give.
 
 Nothing is ever deleted
 -----------------------

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/swade1987/whatsapp-mcp/pkg/backup"
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
 	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
 	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
@@ -156,7 +157,8 @@ func TestSetupCommandRegistered(t *testing.T) {
 			flags = append(flags, fl.Names()[0])
 		}
 	}
-	require.Subset(t, flags, []string{"client", "skip-model", "skip-clients", "skip-backup"})
+	require.Subset(t, flags, []string{"client", "skip-model", "skip-clients", "skip-backup",
+		"no-backup-transcription", "backup-transcription"})
 	require.NotContains(t, flags, "state-dir",
 		"the client entries and the backup job use the default state directory, so setup must not offer another")
 }
@@ -541,4 +543,61 @@ func TestRunSaysItCannotSeeAppGrants(t *testing.T) {
 	require.Contains(t, f.out.String(), "Setup cannot see what macOS has granted Claude or Cursor.")
 	require.NoError(t, f.run())
 	require.Contains(t, f.out.String(), "Setup cannot see what macOS has granted Claude or Cursor.", "also when nothing changed")
+}
+
+func TestRunTurnsBackupTranscriptionOffAndOn(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
+	file := filepath.Join(f.opts.StateDir, backup.NoTranscriptionFile)
+
+	require.NoError(t, f.run())
+	require.NoFileExists(t, file, "by default setup leaves transcription alone")
+	require.Contains(t, f.out.String(), "--no-backup-transcription", "setup says how to turn it off")
+
+	f.opts.BackupTranscription = TranscriptionOff
+	require.NoError(t, f.run())
+	require.FileExists(t, file)
+	require.Contains(t, f.out.String(), "Turned voice note transcription off for backups: created "+file)
+	require.NoError(t, f.run())
+	require.Contains(t, f.out.String(), "already off")
+
+	f.opts.BackupTranscription = TranscriptionUnchanged
+	require.NoError(t, f.run())
+	require.FileExists(t, file, "a run without either flag keeps the choice")
+	require.Contains(t, f.out.String(), "--backup-transcription", "setup says how to turn it back on")
+
+	f.opts.BackupTranscription = TranscriptionOn
+	require.NoError(t, f.run())
+	require.NoFileExists(t, file)
+	require.Contains(t, f.out.String(), "Turned voice note transcription back on for backups: removed "+file)
+	require.NoError(t, f.run())
+	require.Contains(t, f.out.String(), "already on")
+}
+
+func TestRunReportsAFailedTranscriptionChange(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
+	f.opts.BackupTranscription = TranscriptionOff
+	require.NoError(t, os.MkdirAll(filepath.Dir(f.opts.StateDir), 0o700))
+	require.NoError(t, os.WriteFile(f.opts.StateDir, nil, 0o600), "a file where the state directory should be")
+
+	require.ErrorContains(t, f.run(), "1 step failed")
+	require.Contains(t, f.out.String(), "Backup transcription: failed")
+}
+
+func TestTranscriptionChoice(t *testing.T) {
+	for _, tc := range []struct {
+		on, off bool
+		want    Transcription
+	}{
+		{false, false, TranscriptionUnchanged},
+		{false, true, TranscriptionOff},
+		{true, false, TranscriptionOn},
+	} {
+		got, err := transcriptionChoice(tc.on, tc.off)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+	_, err := transcriptionChoice(true, true)
+	require.ErrorContains(t, err, "not both")
 }

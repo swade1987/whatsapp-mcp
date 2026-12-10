@@ -98,20 +98,21 @@ func closeLogged(closeFn func() error, what string) {
 	}
 }
 
-// NoTranscriptionFile is the file in the state directory that turns transcription off for backups
-// run without --max-transcriptions, which includes every run of the hourly job: the launcher passes
-// no flags. Only its presence matters.
-const NoTranscriptionFile = "no-backup-transcription"
-
-// maxTranscriptions is the --max-transcriptions flag if it was given, else 0 if NoTranscriptionFile
-// exists in stateDir, else the flag's default.
+// maxTranscriptions is the --max-transcriptions flag if it was given, else 0 if
+// pkgbackup.NoTranscriptionFile exists in stateDir, else the flag's default.
 func maxTranscriptions(c *cli.Context, stateDir string) int {
 	if !c.IsSet("max-transcriptions") {
-		if _, err := os.Stat(filepath.Join(stateDir, NoTranscriptionFile)); err == nil {
+		if path := pkgbackup.NoTranscriptionPath(stateDir); fileExists(path) {
+			zap.L().Info("backup: transcription off", zap.String("because", path+" exists"))
 			return 0
 		}
 	}
 	return c.Int("max-transcriptions")
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // Execute is the CLI action. The first Ctrl-C or SIGTERM cancels the run; a second one ends the
@@ -157,7 +158,7 @@ func init() {
 				Value: transcribe.DefaultConfig().StateDir},
 			&cli.StringFlag{Name: "backup-file", Usage: "backup database path (default <state-dir>/backup.sqlite)"},
 			&cli.IntFlag{Name: "max-transcriptions", Usage: "most voice notes to transcribe per run; 0 disables. " +
-				"Without this flag, a file named " + NoTranscriptionFile + " in the state dir also disables", Value: 20},
+				"Without this flag, a file named " + pkgbackup.NoTranscriptionFile + " in the state dir also disables", Value: 20},
 		),
 		Action: Execute,
 	})

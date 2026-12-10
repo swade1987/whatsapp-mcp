@@ -41,6 +41,8 @@ A step that fails does not stop the later ones, but setup then exits with an err
 | `--skip-model` | Do not download the model. Voice notes are not transcribed until it is there. |
 | `--skip-clients` | Do not register with any MCP client. |
 | `--skip-backup` | Do not install the hourly backup job. |
+| `--no-backup-transcription` | Stop backups, the hourly job included, transcribing voice notes, by creating `no-backup-transcription` in the state directory. The MCP server still transcribes them. See [backup.md](backup.md#voice-note-transcription). |
+| `--backup-transcription` | Let backups transcribe voice notes again, by removing that file. Give one of the two, not both; without either, setup leaves the setting as it is and says which way it is set. |
 | `--log-level <level>` | `debug`, `info`, `warn` or `error`. |
 
 Setting up each client by hand
@@ -211,7 +213,7 @@ whatsapp-mcp keeps its own files in one directory, `~/Library/Application Suppor
 | `draft.lock` | server | A lock file that stops two drafts running at once, for example from two client sessions. |
 | `backup.sqlite` | backup | Your backup. See [backup.md](backup.md#where-it-lives). |
 | `backup.sqlite.lock` | backup | A lock file that stops two backups of the same file running at once. It sits beside the backup, wherever `--backup-file` puts it. |
-| `no-backup-transcription` | you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [backup.md](backup.md#voice-note-transcription). |
+| `no-backup-transcription` | setup `--no-backup-transcription`, or you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [backup.md](backup.md#voice-note-transcription). |
 | `backup.log` | backup job | The hourly job's output. |
 | `whatsapp-mcp-backup` | setup | The launcher the hourly job runs, which holds its Full Disk Access grant. |
 

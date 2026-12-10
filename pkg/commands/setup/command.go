@@ -31,6 +31,10 @@ func Execute(c *cli.Context) error {
 	if err != nil {
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
 	}
+	transcription, err := transcriptionChoice(c.Bool("backup-transcription"), c.Bool("no-backup-transcription"))
+	if err != nil {
+		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
+	}
 	env := &Env{
 		Out:             c.App.Writer,
 		Home:            home,
@@ -47,12 +51,27 @@ func Execute(c *cli.Context) error {
 		Trusted:         ax.Trusted,
 	}
 	return exitError(Run(ctx, env, Options{
-		Clients:     c.StringSlice("client"),
-		SkipModel:   c.Bool("skip-model"),
-		SkipClients: c.Bool("skip-clients"),
-		SkipBackup:  c.Bool("skip-backup"),
-		StateDir:    transcribe.DefaultConfig().StateDir,
+		Clients:             c.StringSlice("client"),
+		SkipModel:           c.Bool("skip-model"),
+		SkipClients:         c.Bool("skip-clients"),
+		SkipBackup:          c.Bool("skip-backup"),
+		BackupTranscription: transcription,
+		StateDir:            transcribe.DefaultConfig().StateDir,
 	}))
+}
+
+// transcriptionChoice turns the --backup-transcription and --no-backup-transcription flags into
+// what setup does to backup transcription.
+func transcriptionChoice(on, off bool) (Transcription, error) {
+	switch {
+	case on && off:
+		return 0, errors.New("give --backup-transcription or --no-backup-transcription, not both")
+	case off:
+		return TranscriptionOff, nil
+	case on:
+		return TranscriptionOn, nil
+	}
+	return TranscriptionUnchanged, nil
 }
 
 // exitError turns Run's error into the command's exit: status 130 and no further message after
@@ -81,6 +100,9 @@ func init() {
 			&cli.BoolFlag{Name: "skip-model", Usage: "do not download the Whisper model (about 1.6 GB) used to transcribe voice notes"},
 			&cli.BoolFlag{Name: "skip-clients", Usage: "do not register with any MCP client"},
 			&cli.BoolFlag{Name: "skip-backup", Usage: "do not install the hourly backup job"},
+			&cli.BoolFlag{Name: "no-backup-transcription", Usage: "stop backups, including the hourly job, transcribing voice notes. " +
+				"The MCP server still transcribes them"},
+			&cli.BoolFlag{Name: "backup-transcription", Usage: "let backups transcribe voice notes again after --no-backup-transcription"},
 		),
 		Action: Execute,
 	})
