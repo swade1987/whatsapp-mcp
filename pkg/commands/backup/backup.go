@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"github.com/urfave/cli/v2"
@@ -102,17 +101,12 @@ func closeLogged(closeFn func() error, what string) {
 // pkgbackup.NoTranscriptionFile exists in stateDir, else the flag's default.
 func maxTranscriptions(c *cli.Context, stateDir string) int {
 	if !c.IsSet("max-transcriptions") {
-		if path := pkgbackup.NoTranscriptionPath(stateDir); fileExists(path) {
-			zap.L().Info("backup: transcription off", zap.String("because", path+" exists"))
+		if pkgbackup.TranscriptionOff(stateDir) {
+			zap.L().Info("backup: transcription off", zap.String("because", pkgbackup.NoTranscriptionPath(stateDir)+" exists"))
 			return 0
 		}
 	}
 	return c.Int("max-transcriptions")
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // Execute is the CLI action. The first Ctrl-C or SIGTERM cancels the run; a second one ends the

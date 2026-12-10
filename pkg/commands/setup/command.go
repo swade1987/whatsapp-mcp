@@ -100,8 +100,8 @@ func init() {
 			&cli.BoolFlag{Name: "skip-model", Usage: "do not download the Whisper model (about 1.6 GB) used to transcribe voice notes"},
 			&cli.BoolFlag{Name: "skip-clients", Usage: "do not register with any MCP client"},
 			&cli.BoolFlag{Name: "skip-backup", Usage: "do not install the hourly backup job"},
-			&cli.BoolFlag{Name: "no-backup-transcription", Usage: "stop backups, including the hourly job, transcribing voice notes. " +
-				"The MCP server still transcribes them"},
+			&cli.BoolFlag{Name: "no-backup-transcription", Usage: "backups, including the hourly job, do not transcribe voice notes; " +
+				"the MCP server still does"},
 			&cli.BoolFlag{Name: "backup-transcription", Usage: "let backups transcribe voice notes again after --no-backup-transcription"},
 		),
 		Action: Execute,

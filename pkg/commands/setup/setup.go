@@ -363,8 +363,7 @@ func backupStep(env *Env, opts Options, r *report) {
 // --skip-backup.
 func transcriptionStep(opts Options, r *report) {
 	path := pkgbackup.NoTranscriptionPath(opts.StateDir)
-	_, err := os.Lstat(path)
-	off := err == nil
+	off := pkgbackup.TranscriptionOff(opts.StateDir)
 	switch opts.BackupTranscription {
 	case TranscriptionOff:
 		if off {
@@ -383,7 +382,7 @@ func transcriptionStep(opts Options, r *report) {
 			"Run setup with --backup-transcription to turn it back on.", path)
 	case TranscriptionOn:
 		if !off {
-			r.linef("Voice note transcription for backups is already on.")
+			r.linef("Voice note transcription for backups is already on: %s does not exist.", path)
 			return
 		}
 		if err := os.Remove(path); err != nil {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/urfave/cli/v2"
 
 	"github.com/swade1987/whatsapp-mcp/pkg/backup"
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
@@ -20,8 +21,9 @@ import (
 )
 
 const (
-	testBin    = "/opt/homebrew/bin/whatsapp-mcp"
-	testClaude = "/usr/local/bin/claude"
+	setupCommand = "setup"
+	testBin      = "/opt/homebrew/bin/whatsapp-mcp"
+	testClaude   = "/usr/local/bin/claude"
 )
 
 // fakeClaude stands in for the claude CLI, remembering what was added so a second run sees it.
@@ -571,7 +573,7 @@ func TestRunTurnsBackupTranscriptionOffAndOn(t *testing.T) {
 	require.NoFileExists(t, file)
 	require.Contains(t, f.out.String(), "Turned voice note transcription back on for backups: removed "+file)
 	require.NoError(t, f.run())
-	require.Contains(t, f.out.String(), "already on")
+	require.Contains(t, f.out.String(), "already on: "+file+" does not exist")
 }
 
 func TestRunReportsAFailedTranscriptionChange(t *testing.T) {
@@ -583,6 +585,31 @@ func TestRunReportsAFailedTranscriptionChange(t *testing.T) {
 
 	require.ErrorContains(t, f.run(), "1 step failed")
 	require.Contains(t, f.out.String(), "Backup transcription: failed")
+}
+
+func TestRunReportsAFailedTranscriptionWriteOrRemove(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
+	require.NoError(t, os.MkdirAll(f.opts.StateDir, 0o700))
+	file := filepath.Join(f.opts.StateDir, backup.NoTranscriptionFile)
+	readOnly := func() {
+		require.NoError(t, os.Chmod(f.opts.StateDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(f.opts.StateDir, 0o700) })
+	}
+
+	readOnly()
+	f.opts.BackupTranscription = TranscriptionOff
+	require.ErrorContains(t, f.run(), "1 step failed", "the file cannot be written in a read-only directory")
+	require.Contains(t, f.out.String(), "Backup transcription: failed")
+	require.NoFileExists(t, file)
+
+	require.NoError(t, os.Chmod(f.opts.StateDir, 0o700))
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	readOnly()
+	f.opts.BackupTranscription = TranscriptionOn
+	require.ErrorContains(t, f.run(), "1 step failed", "the file cannot be removed from a read-only directory")
+	require.Contains(t, f.out.String(), "Backup transcription: failed")
+	require.FileExists(t, file)
 }
 
 func TestTranscriptionChoice(t *testing.T) {
@@ -600,4 +627,34 @@ func TestTranscriptionChoice(t *testing.T) {
 	}
 	_, err := transcriptionChoice(true, true)
 	require.ErrorContains(t, err, "not both")
+}
+
+// runSetupCommand runs the registered setup command through a cli app, as main does, with HOME at
+// home and every other step skipped.
+func runSetupCommand(t *testing.T, home string, flags ...string) {
+	t.Helper()
+	t.Setenv("HOME", home)
+	app := cli.NewApp()
+	for _, c := range common.GetCommands() {
+		if c.Name == setupCommand {
+			app.Commands = []*cli.Command{c}
+		}
+	}
+	var out bytes.Buffer
+	app.Writer, app.ErrWriter = &out, &out
+	app.ExitErrHandler = func(*cli.Context, error) {} // return the error rather than exit the test binary
+	args := append([]string{"whatsapp-mcp", setupCommand, "--skip-model", "--skip-clients", "--skip-backup"}, flags...)
+	require.NoError(t, app.Run(args), out.String())
+}
+
+func TestSetupCommandTurnsBackupTranscriptionOffAndOn(t *testing.T) {
+	home := t.TempDir()
+	file := backup.NoTranscriptionPath(filepath.Join(home, "Library", "Application Support", "whatsapp-mcp"))
+
+	runSetupCommand(t, home, "--no-backup-transcription")
+	require.FileExists(t, file)
+	runSetupCommand(t, home)
+	require.FileExists(t, file, "neither flag leaves it alone")
+	runSetupCommand(t, home, "--backup-transcription")
+	require.NoFileExists(t, file)
 }
