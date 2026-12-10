@@ -268,8 +268,8 @@ One row per run.
 |---|---|
 | `run_id` | Run number, increasing. |
 | `started_at`, `finished_at` | Start and end of the run. `finished_at` is NULL while it runs. |
-| `status` | `running`, `ok` or `failed`. A `running` row that is not the current run means a run was stopped before it finished: it may or may not have committed its copy, but it never half-wrote it (the copy is one transaction). |
-| `error` | The failure text when `status` is `failed`, such as a missing Full Disk Access grant. |
+| `status` | `running`, `ok` or `failed`. A run is `running` until it finishes. Each run starts by marking any older `running` row `failed` with the error `interrupted`. |
+| `error` | The failure text when `status` is `failed`, such as a missing Full Disk Access grant, or `interrupted` for a run that was killed or crashed before it finished. An interrupted run never half-wrote its copy, because the copy is one transaction, but it may have committed it if it was killed while transcribing voice notes, which comes after the copy. Its `finished_at` is when the next run noticed, not when it stopped. |
 | `version` | The `whatsapp-mcp` version that ran. |
 | `chats_in_source`, `messages_in_source` | How many chats and messages WhatsApp had at the time. |
 | `messages_added`, `messages_updated`, `messages_gone` | New rows, rows changed, and rows newly marked `gone_from_source_at`. |

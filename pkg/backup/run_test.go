@@ -477,11 +477,21 @@ func TestDiscardedConnLeavesNoOpenTransaction(t *testing.T) {
 func TestRunMarksAbandonedRunsInterrupted(t *testing.T) {
 	dir := storetest.Build(t)
 	b := openTemp(t)
-	if _, err := b.exec(`INSERT INTO backup_runs (started_at, status, version)
-		VALUES ('2026-01-01T00:00:00Z', 'running', 'old')`); err != nil {
+	if _, err := b.exec(`INSERT INTO backup_runs (started_at, finished_at, status, error, version) VALUES
+		('2026-01-01T00:00:00Z', NULL, 'running', NULL, 'old'),
+		('2026-01-01T01:00:00Z', '2026-01-01T01:01:00Z', 'ok', NULL, 'kept-ok'),
+		('2026-01-01T02:00:00Z', '2026-01-01T02:01:00Z', 'failed', 'boom', 'kept-failed')`); err != nil {
 		t.Fatal(err)
 	}
+	finishedRuns := b.snapshot(t, "backup_runs WHERE status <> 'running'")
+	if n := strings.Count(finishedRuns, "\n"); n != 2 {
+		t.Fatalf("seeded %d finished runs, want 2", n)
+	}
 	rep := runOnce(t, b, dir, nil)
+
+	if got := b.snapshot(t, "backup_runs WHERE version LIKE 'kept-%'"); got != finishedRuns {
+		t.Errorf("finished runs changed:\n%s\nwant:\n%s", got, finishedRuns)
+	}
 
 	var status string
 	var msg, finished sql.NullString

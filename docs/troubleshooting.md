@@ -195,7 +195,9 @@ This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `
 
 ### `attempt to write a readonly database (8)` from a `sqlite3 -readonly` query
 
-A backup run was killed part-way through a write, so `backup.sqlite` has an unfinished change that only a read-write open can roll back. Everything backed up before that run is intact. Run the backup once (`make backup-now`, or `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`), then query again.
+**What it means:** a backup run was killed part-way through a write, so `backup.sqlite` has an unfinished change that only a read-write open can roll back. Everything backed up before that run is intact.
+
+**Fix:** let a backup run once, then query again. The next run rolls the change back before it starts. Any of these works: `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, `make backup-now` from a clone of this repository, running `whatsapp-mcp backup` once, or waiting for the next hourly run.
 
 ### `"msg":"backup: transcription unavailable"`
 
