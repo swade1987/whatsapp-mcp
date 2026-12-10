@@ -119,10 +119,6 @@ Backup
 
 The backup records where each media file is and what kind it is, but not the file itself, so a file WhatsApp later deletes is gone; voice note transcripts are kept.
 
-### No consistent snapshot for other backup tools
-
-A tool that copies files on a schedule can catch `backup.sqlite` in the middle of a run. Tracked in [#40](https://github.com/swade1987/whatsapp-mcp/issues/40).
-
 ### The launcher's permission is tied to one file
 
 macOS ties the Full Disk Access grant to the exact launcher file, so if it is rebuilt, moved or replaced, you need to grant it again. See [backup.md](backup.md#the-launcher-and-full-disk-access).
