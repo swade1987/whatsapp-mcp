@@ -77,9 +77,7 @@ The rest start with `unavailable:` and give a reason.
 
 **What it means:** the Whisper model file is missing from `~/Library/Application Support/whatsapp-mcp/models/ggml-large-v3-turbo.bin`.
 
-<!-- TODO(setup): when `whatsapp-mcp setup` lands (issues #9 to #12), replace `make model` with the setup command that downloads the model. Do not document its flags before it exists. -->
-
-**Fix:** download it with `make model` from a clone of this repository. The model is about 1.6 GB. The download goes to a `.part` file and is renamed only when it completes, so an interrupted download leaves no broken model behind; run it again to retry.
+**Fix:** download it with `whatsapp-mcp setup --skip-clients --skip-backup`, which checks the file's size and SHA-256. The model is about 1.6 GB. The download goes to a `.part` file and is renamed only when it completes, so an interrupted download leaves no broken model behind; run it again to retry.
 
 ### "unavailable: ffmpeg: ...", "unavailable: whisper-cli: ..." or "unavailable: whisper-cli produced no text"
 
@@ -165,23 +163,23 @@ Start with `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup` and 
 
 **What it means:** `launchctl print` cannot find the job, so it is not loaded. It was never installed, or it was unloaded with `launchctl bootout`.
 
-**Fix:** run `make backup-agent` from a clone of this repository. See [backup.md](backup.md#setting-up-the-hourly-job).
+**Fix:** run `whatsapp-mcp setup --skip-model --skip-clients`. See [backup.md](backup.md#setting-up-the-hourly-job).
 
 ### `cannot read WhatsApp's data: macOS Full Disk Access is missing. ...`
 
 See [The backup fails: Full Disk Access](#the-backup-fails-full-disk-access) above.
 
-### `whatsapp-mcp-backup: target <path> not found (rebuild with make backup-agent)`
+### `whatsapp-mcp-backup: target <path> not found. ...`
 
-**What it means:** the launcher could not find `whatsapp-mcp` at the path it was built with, usually because `whatsapp-mcp` was moved, deleted or installed somewhere else.
+**What it means:** the launcher could not find `whatsapp-mcp` at the path it was built with, usually because `whatsapp-mcp` was moved, deleted or installed somewhere else, for example after moving from `make install` to Homebrew.
 
-**Fix:** put `whatsapp-mcp` back at that path (`make install` puts it in your Go bin directory). If it now lives somewhere else for good, rebuild the launcher: `make backup-agent` keeps an existing launcher, so move the old one aside first and grant Full Disk Access to the new one, as described in [backup.md](backup.md#the-launcher-and-full-disk-access).
+**Fix:** put `whatsapp-mcp` back at that path (`make install` puts it in your Go bin directory). If it now lives somewhere else for good, replace the launcher: delete it, run `whatsapp-mcp setup --skip-model --skip-clients`, and grant Full Disk Access to the new one, as described in [backup.md](backup.md#the-launcher-and-full-disk-access). Setup keeps an existing launcher, so it must be deleted first.
 
-### `whatsapp-mcp-backup: target not set (rebuild with make backup-agent)`
+### `whatsapp-mcp-backup: target not set: ...`
 
-**What it means:** the launcher was built without the path of `whatsapp-mcp`, for example with a plain `go build` instead of `make backup-agent`.
+**What it means:** the launcher was built without the path of `whatsapp-mcp`, for example with a plain `go build` instead of `make install`.
 
-**Fix:** move the launcher aside, run `make backup-agent`, and grant Full Disk Access to the new launcher.
+**Fix:** delete the launcher, run `whatsapp-mcp setup --skip-model --skip-clients`, and grant Full Disk Access to the new launcher.
 
 ### `open WhatsApp's data: whatsapp database: open <path>: no such file or directory`
 

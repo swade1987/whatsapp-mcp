@@ -33,19 +33,19 @@ The job itself is defined in `~/Library/LaunchAgents/com.swade1987.whatsapp-mcp.
 Setting up the hourly job
 -------------------------
 
-<!-- TODO(setup): when `whatsapp-mcp setup` lands (issues #9 to #12), replace the Makefile steps below with the setup command and its real flags, and say where the Homebrew install puts the launcher. Do not document flags before the command exists. -->
-
-Today the job is installed from a clone of this repository with `make`, which needs Go installed. Run these from the repository's root:
+Run `whatsapp-mcp setup`. It installs the job along with its other steps; add `--skip-model` if you do not want voice notes transcribed (the backup works without the model), and `--skip-clients` to leave your MCP clients alone:
 
 ```console
-make install
-make model
-make backup-agent
+whatsapp-mcp setup
 ```
 
-1. `make install` builds `whatsapp-mcp` into your Go bin directory (`go env GOBIN`, or `$(go env GOPATH)/bin` when that is empty, usually `~/go/bin`).
-2. `make model` downloads the Whisper model (about 1.6 GB) into `models/`. Skip it if you do not want voice notes transcribed; the backup works without it.
-3. `make backup-agent` builds the launcher into the state directory, writes the job's plist, checks it with `plutil -lint`, and loads it with `launchctl`. If a launcher is already there, it is kept and not rebuilt, because its Full Disk Access grant belongs to that exact file.
+For the backup, setup does three things (`pkg/setup/backup.go`):
+
+1. Copies the launcher, `whatsapp-mcp-backup`, into the state directory, but only if nothing is there yet. It takes the launcher that came with your install: the one beside `whatsapp-mcp`, which is where `make install` puts it, or else one in `../libexec` relative to the file that `whatsapp-mcp` is a link to. An existing launcher is kept, because its Full Disk Access grant belongs to that exact file, and setup says so.
+2. Writes the job's plist to `~/Library/LaunchAgents/` and checks that it is well-formed XML.
+3. Loads the job with `launchctl`, unloading any earlier copy first.
+
+From a clone of this repository, `make backup-agent` runs `make install` and then `whatsapp-mcp setup --skip-model --skip-clients`.
 
 The job runs once as soon as it is loaded and then every hour (`StartInterval` 3600 in the plist). Because it is a LaunchAgent, it runs only while you are logged in.
 
@@ -74,7 +74,7 @@ The launcher and Full Disk Access
 
 A launchd job does not inherit the Full Disk Access grant that your terminal or MCP client app holds, and macOS ties a grant to the exact program file. Reinstalling `whatsapp-mcp` replaces that file, which would void a grant given to it every time. So the job runs a small, separate program, `whatsapp-mcp-backup` (`cmd/whatsapp-mcp-backup`), which is built once and never rebuilt by an install. It starts `whatsapp-mcp backup` as a child process, rather than replacing itself with it, so the child runs under the launcher's grant. Reinstalling or upgrading `whatsapp-mcp` leaves the grant in place.
 
-The launcher takes no arguments and reads no environment of its own. The path of the `whatsapp-mcp` it starts is fixed when the launcher is built: with `make backup-agent`, that is `whatsapp-mcp` in your Go bin directory. The trade-off is that whatever program sits at that path runs with Full Disk Access on the next hourly run. [design.md](design.md#the-backup-launcher-and-full-disk-access) covers why that adds no new attacker.
+The launcher takes no arguments and reads no environment of its own. The path of the `whatsapp-mcp` it starts is fixed when the launcher is built: with `make install`, that is `whatsapp-mcp` in your Go bin directory. The trade-off is that whatever program sits at that path runs with Full Disk Access on the next hourly run. [design.md](design.md#the-backup-launcher-and-full-disk-access) covers why that adds no new attacker.
 
 If the launcher is rebuilt, moved or replaced, its grant is void and you need to grant it again. To rebuild it on purpose, for example after moving `whatsapp-mcp` somewhere else:
 
@@ -83,9 +83,9 @@ cd ~/Library/Application\ Support/whatsapp-mcp
 mv whatsapp-mcp-backup whatsapp-mcp-backup.old
 ```
 
-Then run `make backup-agent` from the repository, grant Full Disk Access to the new `whatsapp-mcp-backup`, and remove the old file and its entry in the Full Disk Access list.
+Then run `whatsapp-mcp setup --skip-model --skip-clients`, grant Full Disk Access to the new `whatsapp-mcp-backup`, and remove the old file and its entry in the Full Disk Access list.
 
-If `whatsapp-mcp` is missing from the path the launcher was built with, each run exits 1 and writes `whatsapp-mcp-backup: target <path> not found (rebuild with make backup-agent)` to `backup.log`. Either put `whatsapp-mcp` back at that path, or rebuild the launcher as above.
+If `whatsapp-mcp` is missing from the path the launcher was built with, each run exits 1 and writes `whatsapp-mcp-backup: target <path> not found. Put whatsapp-mcp back at that path, or delete this launcher, ...` to `backup.log`. Either put `whatsapp-mcp` back at that path, or replace the launcher as above. This happens, for example, if you installed with `make install` and later moved to Homebrew.
 
 Running a backup now
 --------------------
@@ -123,7 +123,7 @@ Ask launchd about the job:
 launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup
 ```
 
-Look at `runs` (how many times it has started), `last exit code` (0 means the last run worked) and `run interval = 3600 seconds`. If the job is not loaded, the command prints `Could not find service "com.swade1987.whatsapp-mcp.backup"`; run `make backup-agent` to load it.
+Look at `runs` (how many times it has started), `last exit code` (0 means the last run worked) and `run interval = 3600 seconds`. If the job is not loaded, the command prints `Could not find service "com.swade1987.whatsapp-mcp.backup"`; run `whatsapp-mcp setup --skip-model --skip-clients` to load it.
 
 Read the end of the log:
 
@@ -151,7 +151,7 @@ To stop the hourly job, unload it:
 launchctl bootout gui/$(id -u)/com.swade1987.whatsapp-mcp.backup
 ```
 
-It stays stopped until you log in again, because its plist is still in `~/Library/LaunchAgents/`. `make backup-agent` loads it again straight away.
+It stays stopped until you log in again, because its plist is still in `~/Library/LaunchAgents/`. `whatsapp-mcp setup --skip-model --skip-clients` loads it again straight away.
 
 To remove it for good, unload it as above and then delete its plist and the launcher:
 
