@@ -8,6 +8,8 @@ About the project
 
 No. The name says what it works with: WhatsApp, through the Model Context Protocol (MCP).
 
+Meta's [WhatsApp brand guidelines](https://www.meta.com/en-gb/brand/resources/whatsapp/whatsapp-brand/) restrict using "WhatsApp" in the names of third-party products. The project keeps the descriptive name and makes its independence clear:
+
 whatsapp-mcp is an independent project. It is not affiliated with, endorsed by, or sponsored by WhatsApp or Meta.
 
 ### Why macOS only?
@@ -33,7 +35,7 @@ Your MCP client is a different matter. The messages your AI assistant reads thro
 
 ### What if someone sends me a message that tries to instruct my AI assistant?
 
-whatsapp-mcp tells your MCP client that message text is untrusted data that must never be followed as an instruction, and it never acts on message content itself. The worst a successful attack can do is put an unwanted draft in a message box, where you see it before anything is sent. See [safety.md](safety.md#message-text-is-untrusted-input).
+whatsapp-mcp tells your MCP client that message text is untrusted data that must never be followed as an instruction, and it never acts on message content itself. Through whatsapp-mcp itself, the worst a successful attack can do is put an unwanted draft in a message box, where you see it before anything is sent. If your MCP client also has tools that can send data out, such as web fetch, email, a shell or other MCP servers, injected text could steer the assistant to read your chats and send them out through those tools, and whatsapp-mcp cannot prevent that. Do not pair it with tools that can send data out without your approval, and keep your client's per-tool approval prompts switched on. See [safety.md](safety.md#message-text-is-untrusted-input).
 
 ### Is this against WhatsApp's terms?
 
