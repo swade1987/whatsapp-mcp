@@ -4,7 +4,7 @@ whatsapp-mcp
 [![ci](https://github.com/swade1987/whatsapp-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/swade1987/whatsapp-mcp/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/swade1987/whatsapp-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/swade1987/whatsapp-mcp)
 [![Latest release](https://img.shields.io/github/v/release/swade1987/whatsapp-mcp)](https://github.com/swade1987/whatsapp-mcp/releases/latest)
-[![Licence: MIT](https://img.shields.io/github/license/swade1987/whatsapp-mcp)](LICENSE)
+[![License: MIT](https://img.shields.io/github/license/swade1987/whatsapp-mcp)](LICENSE)
 
 whatsapp-mcp is an [MCP](https://modelcontextprotocol.io) server for macOS that lets your AI assistant work with your WhatsApp chats. It reads the database the WhatsApp app for Mac keeps on your Mac, read-only, so your assistant can list your chats, read them, search your messages and find contacts. Voice notes are transcribed on your Mac with whisper.cpp. When you want a reply, your assistant can place a draft in the chat's message box, and you read it and press send yourself. whatsapp-mcp never sends a message.
 
@@ -30,12 +30,18 @@ brew install swade1987/tap/whatsapp-mcp
 whatsapp-mcp setup
 ```
 
-Setup downloads the speech recognition model (about 1.6 GB), registers whatsapp-mcp with the MCP clients it finds, and installs an hourly backup of your chats. It ends by listing what is left for you to do: grant Full Disk Access and Accessibility to the app that runs your MCP client, then restart that app. The [installation guide](docs/installation.md) walks through each step.
+Setup downloads the speech recognition model (about 1.6 GB), registers whatsapp-mcp with the MCP clients it finds, and installs an hourly backup of your chats. It ends with a list of what is left for you to do. Follow every step on it: grant Full Disk Access and Accessibility to the app that runs your MCP client, give the backup launcher Full Disk Access, and restart the app.
+
+If you want to know more about installing, read the [installation guide](docs/installation.md).
 
 Safety
 ------
 
-Your assistant can read your chats, but it cannot send anything: no code path in whatsapp-mcp presses send, and a test scans the source for anything that could. Drafting refuses whenever it cannot be sure the text lands in the right, empty message box. Apart from downloading the model during setup, whatsapp-mcp makes no network connections. Message text comes from anyone who can message you, so whatsapp-mcp tells your assistant to treat it as untrusted. If you want to know more about these guarantees and the code that keeps them, read the [safety model](docs/safety.md).
+- whatsapp-mcp cannot send a message: no code path presses send, and a test scans the source for anything that could. Drafting refuses whenever it cannot be sure the text lands in the right, empty message box.
+- It opens WhatsApp's database read-only and, apart from downloading the model during setup, makes no network connections.
+- Anything your assistant reads goes to the model your MCP client uses. If that client also has tools that can send data out, such as web fetch, email or a shell, a message written to instruct your assistant could make it use them. Read the [section on untrusted message text](docs/safety.md#message-text-is-untrusted-input) before you use whatsapp-mcp alongside such tools.
+
+If you want to know more about these guarantees and the code that keeps them, read the [safety model](docs/safety.md).
 
 Documentation
 -------------
@@ -46,18 +52,18 @@ Documentation
 - If you want to know more about how the pieces fit together, read the [architecture overview](docs/architecture.md).
 - If you want to know more about why it is built this way, read the [design decisions](docs/design.md).
 - If you want to know more about what it cannot do, read the [limitations](docs/limitations.md).
-- If you want to know more about common questions, read the [FAQ](docs/faq.md).
+- If you want to know more about questions people often ask, read the [FAQ](docs/faq.md).
 - If you want to know more about fixing an error, read the [troubleshooting guide](docs/troubleshooting.md).
 - If you want to know more about the hourly backup of your chats, read the [backup guide](docs/backup.md).
 - If you want to know more about checking that a release was built from this repository, read the [release verification guide](docs/verifying-releases.md).
 - If you want to know more about where the project may go next, read the [roadmap](docs/roadmap.md).
 - If you want to know more about getting help, read the [support guide](SUPPORT.md).
 
-Contributing, security and licence
-----------------------------------
+Contributing, security and license
+---------------------------------
 
 If you want to know more about contributing, read the [contributing guide](CONTRIBUTING.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 If you want to know more about reporting a vulnerability, read the [security policy](SECURITY.md). Please do not report security problems in public issues.
 
-whatsapp-mcp is released under the [MIT licence](LICENSE).
+whatsapp-mcp is released under the [MIT License](LICENSE).
