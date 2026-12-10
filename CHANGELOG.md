@@ -1,0 +1,28 @@
+# Changelog
+
+## 1.0.0 (2026-12-10)
+
+
+### Features
+
+* **backup:** let setup turn transcription off for the hourly backup ([#109](https://github.com/swade1987/whatsapp-mcp/issues/109)) ([2e75e23](https://github.com/swade1987/whatsapp-mcp/commit/2e75e23e66b4eda991a8f7006120bbc09da866d0))
+* **backup:** write a consistent snapshot after each run for off-site backup tools ([#111](https://github.com/swade1987/whatsapp-mcp/issues/111)) ([ab003f9](https://github.com/swade1987/whatsapp-mcp/commit/ab003f9248e7f3b567035ae9ad46f10ae2ebd5a4))
+* **draft:** scroll the chat list to reach chats whose row is off screen ([#110](https://github.com/swade1987/whatsapp-mcp/issues/110)) ([25bd894](https://github.com/swade1987/whatsapp-mcp/commit/25bd89407e2aab806761aaa29637bec64e2703f1))
+* **setup:** add the setup command ([#86](https://github.com/swade1987/whatsapp-mcp/issues/86)) ([e645b08](https://github.com/swade1987/whatsapp-mcp/commit/e645b087575e518daa2010cc330b9d0023c5ed4b))
+* **setup:** download the transcription model ([#48](https://github.com/swade1987/whatsapp-mcp/issues/48)) ([64cc428](https://github.com/swade1987/whatsapp-mcp/commit/64cc4281c490e0bb2b358666b9e2093e2864e7fd))
+* **setup:** install the hourly backup job ([#83](https://github.com/swade1987/whatsapp-mcp/issues/83)) ([7e0880a](https://github.com/swade1987/whatsapp-mcp/commit/7e0880af8e269103568be9ed1ee209dda8d6380d))
+* **setup:** register with Claude Code, Claude Desktop and Cursor ([#82](https://github.com/swade1987/whatsapp-mcp/issues/82)) ([dc2c031](https://github.com/swade1987/whatsapp-mcp/commit/dc2c031a3e9f5332de0339e21d000f1c70f93076))
+
+
+### Bug Fixes
+
+* **deps:** Bump the gomod-minor-and-patch group across 1 directory with 3 updates ([#4](https://github.com/swade1987/whatsapp-mcp/issues/4)) ([3b254ca](https://github.com/swade1987/whatsapp-mcp/commit/3b254cab869e987c5a60a61ad984c8a8e312237a))
+* **draft:** find archived chats and go back to the chat list after drafting ([#114](https://github.com/swade1987/whatsapp-mcp/issues/114)) ([3f60d5e](https://github.com/swade1987/whatsapp-mcp/commit/3f60d5ec56550f00d1cd9fa4d200272af321e2b1))
+* guard each command's signal rule and close interrupted backup runs ([#101](https://github.com/swade1987/whatsapp-mcp/issues/101)) ([dd9fab9](https://github.com/swade1987/whatsapp-mcp/commit/dd9fab972d658c328a52ab984404e0ceece329e2))
+* **launcher:** pass stop signals to the backup and wait for it ([#107](https://github.com/swade1987/whatsapp-mcp/issues/107)) ([f12ab0d](https://github.com/swade1987/whatsapp-mcp/commit/f12ab0daa68879798a2d480bac63102ea2ea12e2))
+* **serve:** refer to the user without a gendered pronoun ([#98](https://github.com/swade1987/whatsapp-mcp/issues/98)) ([4e7a4ae](https://github.com/swade1987/whatsapp-mcp/commit/4e7a4ae4d2a741cb6a054fd7575f8c3cb4f186fc))
+* **setup:** finish the command in progress on a second Ctrl-C ([#92](https://github.com/swade1987/whatsapp-mcp/issues/92)) ([881ffb6](https://github.com/swade1987/whatsapp-mcp/commit/881ffb67b29b6d7daca28bd1520f5f49b1d8266b))
+* **setup:** remove the --state-dir flag ([#93](https://github.com/swade1987/whatsapp-mcp/issues/93)) ([ef9586b](https://github.com/swade1987/whatsapp-mcp/commit/ef9586bf5125a2553bf9d4033875f8509329e382))
+* **setup:** tidy up registration and backup-job edge cases ([#85](https://github.com/swade1987/whatsapp-mcp/issues/85)) ([d2db660](https://github.com/swade1987/whatsapp-mcp/commit/d2db66083c858b3f32876835d25161f7de10c44d))
+* stop serve cleanly on a signal and tighten shutdown and release checks ([#97](https://github.com/swade1987/whatsapp-mcp/issues/97)) ([e0c9437](https://github.com/swade1987/whatsapp-mcp/commit/e0c94375a600ef4dca16031c96134b1a3cdd4649))
+* stop tool calls on shutdown and run one backup at a time ([#104](https://github.com/swade1987/whatsapp-mcp/issues/104)) ([a28b59e](https://github.com/swade1987/whatsapp-mcp/commit/a28b59ecdb576f05425486c7f1a68cc6254c91ac))
