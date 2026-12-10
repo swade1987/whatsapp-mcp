@@ -1,0 +1,50 @@
+name: dependency-review
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    name: dependency-review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      # Dependency review needs GitHub Advanced Security on a private repository, so the review is
+      # skipped while this repository is private and runs on every pull request once it is public.
+      - name: Check repository visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Fails the step, rather than skipping work below, if the visibility cannot be read.
+        run: |
+          private="$(gh api "repos/${REPO}" --jq .private)"
+          case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
+          echo "private=$private" | tee -a "$GITHUB_OUTPUT"
+      - name: Review dependency changes
+        if: steps.visibility.outputs.private == 'false'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          # Fail on a newly introduced vulnerability of any severity.
+          fail-on-severity: low
+          # whatsapp-mcp is MIT licensed. These are the licences its current dependency graph
+          # already contains (golang.org/x modules carry Go's patent grant; the MCP Go SDK's
+          # documentation is CC-BY-4.0). Add to this list deliberately, in its own pull request.
+          allow-licenses: >-
+            MIT,
+            Apache-2.0,
+            BSD-2-Clause,
+            BSD-3-Clause,
+            ISC,
+            CC-BY-4.0,
+            LicenseRef-scancode-google-patent-license-golang
