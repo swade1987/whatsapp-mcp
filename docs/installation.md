@@ -1,7 +1,19 @@
 Installation
 ============
 
-This page takes you from nothing to an AI assistant that can read your WhatsApp chats. Most people need only the first five sections. Building from source and the release archives are covered at the end, followed by how to uninstall.
+This page takes you from nothing to an AI assistant that can read your WhatsApp chats. Most people need only the first six sections. Building from source and the release archives are covered at the end, followed by how to uninstall.
+
+At a glance
+-----------
+
+1. Install whatsapp-mcp with Homebrew.
+2. Run `whatsapp-mcp setup`.
+3. Give the app that runs your MCP client Full Disk Access and Accessibility.
+4. Give the backup launcher Full Disk Access.
+5. Quit the app that runs your MCP client completely, and open it again.
+6. Ask your assistant to list your most recent WhatsApp chats.
+
+Your assistant cannot use whatsapp-mcp until steps 3 and 5 are done, and every hourly backup fails until step 4 is. Setup prints steps 3 to 5 at the end as its **What to do next** list, and [Grant the macOS permissions](#grant-the-macos-permissions) gives them in the same words.
 
 What you need
 -------------
@@ -10,6 +22,7 @@ What you need
 - **The WhatsApp app for Mac**, installed, opened and signed in on the same Mac user account, with your chats loaded. whatsapp-mcp reads the database that app keeps on your Mac, so WhatsApp Web and other WhatsApp clients do not work ([limitations.md](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web)).
 - **An MCP client**: an AI assistant app that can use MCP servers. Setup configures Claude Code, Claude Desktop and Cursor for you; [configuration.md](configuration.md#other-mcp-clients) covers others.
 - **[Homebrew](https://brew.sh)**, to install whatsapp-mcp and the tools it uses to transcribe voice notes. At the time of writing (2026), Homebrew fully supports only Apple silicon Macs running macOS 15 Sequoia or later. On macOS 13 or 14, or on an Intel Mac, Homebrew calls your Mac unsupported: it may still work, but it may have to build `ffmpeg` and `whisper.cpp` from source, which takes much longer. Homebrew's [support tiers](https://docs.brew.sh/Support-Tiers) page has the current list.
+- **Access to System Settings > Privacy & Security on this Mac.** After setup you switch on Full Disk Access and Accessibility for the app that runs your MCP client, and Full Disk Access for the backup launcher. macOS asks for your password or Touch ID when you change these.
 - **About 1.6 GB of free disk space** for the speech recognition model that transcribes voice notes. You can skip it if you do not need voice notes transcribed.
 
 Install with Homebrew
@@ -45,27 +58,24 @@ Running setup again is safe: it changes nothing that is already set up and does 
 Grant the macOS permissions
 ---------------------------
 
-whatsapp-mcp needs two permissions, and macOS gives them to the app that runs your MCP client, not to whatsapp-mcp:
+whatsapp-mcp needs two permissions, and macOS gives them to the app that runs your MCP client, not to whatsapp-mcp: Full Disk Access to read WhatsApp's database, and Accessibility to place a draft in WhatsApp's message box. The hourly backup's launcher needs Full Disk Access as well. A new permission only applies once the app starts again, so the last step is a restart.
 
-| You use | Grant the permissions to |
-|---|---|
-| Claude Code | The terminal app you run `claude` in, such as Terminal, iTerm2 or Ghostty. If you run `claude` in an editor's built-in terminal, such as VS Code's or Cursor's, grant the editor. |
-| Claude Desktop | Claude |
-| Cursor | Cursor |
+For Claude Desktop, setup's **What to do next** list reads as below. Follow it in order:
 
-Grant that app both of these:
+1. Give Claude Full Disk Access and Accessibility: in System Settings > Privacy & Security > Full Disk Access, add Claude with + (or switch it on if it is already listed), then do the same in Privacy & Security > Accessibility.
+2. Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup` and choose Open, then make sure its switch is on. Until you do, every hourly backup fails.
+3. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
 
-1. Open System Settings > Privacy & Security > **Full Disk Access**. If the app is listed, turn its switch on. Otherwise click **+**, choose the app (Terminal is in Applications > Utilities), click **Open**, and make sure its switch is on. This lets whatsapp-mcp read WhatsApp's database.
-2. Do the same in System Settings > Privacy & Security > **Accessibility**. This lets whatsapp-mcp place a draft in WhatsApp's message box.
-3. Quit the app completely and open it again. For Claude Desktop that means Claude > Quit Claude, not just closing the window. For Claude Code, quit and reopen the terminal, then start a new `claude` session.
+In step 2, setup prints the path with your own user name in place of `<you>`. Command-Shift-G is needed because the launcher is in a hidden folder.
 
-If setup installed the backup job, also give its launcher Full Disk Access, as the list from setup describes. The launcher is in a hidden folder, so in the file dialog press **Command-Shift-G**, paste this path and choose **Open**:
+For other clients the steps are the same apart from the app:
 
-```text
-~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup
-```
+- **Cursor.** Step 1 reads "Give Cursor Full Disk Access and Accessibility: in System Settings > Privacy & Security > Full Disk Access, add Cursor with + (or switch it on if it is already listed), then do the same in Privacy & Security > Accessibility." Step 3 reads "Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again."
+- **Claude Code.** The permissions go to the terminal app you run `claude` in, such as Terminal (in Applications > Utilities), iTerm2 or Ghostty. If you run `claude` in an editor's built-in terminal, such as VS Code's or Cursor's, they go to the editor. Setup checks the terminal it runs in, and when that terminal lacks both permissions, step 1 reads "Give your terminal app Full Disk Access and Accessibility: in System Settings > Privacy & Security > Full Disk Access, add the terminal app with + (or switch it on if it is already listed), then do the same in Privacy & Security > Accessibility. This terminal does not have it yet; do the same for each terminal app you run claude in, then quit and reopen the terminal." When it lacks only one, the step names only that one. The restart step reads "Start a new Claude Code session: sessions already running do not see the change."
 
-Until you do, every hourly backup fails. [backup.md](backup.md#granting-full-disk-access-to-the-launcher) has the details, and [configuration.md](configuration.md#macos-permissions) explains why each permission goes where it does.
+With more than one client, setup lists every permission step first and every restart after them. With `--skip-backup`, or on a rerun that keeps the launcher you already granted, there is no launcher step. When setup has nothing new for you to do, the list says so.
+
+[backup.md](backup.md#granting-full-disk-access-to-the-launcher) has more on the launcher, and [configuration.md](configuration.md#macos-permissions) explains why each permission goes where it does.
 
 Check that it works
 -------------------

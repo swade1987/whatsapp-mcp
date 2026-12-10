@@ -80,7 +80,8 @@ var clients = map[string]clientInfo{
 		"Start a new Claude Code session: sessions already running do not see the change."},
 	ClaudeDesktop: {"Claude Desktop", "Claude",
 		"Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again."},
-	Cursor: {"Cursor", "Cursor", "Quit Cursor completely (Cursor > Quit Cursor) and open it again."},
+	Cursor: {"Cursor", "Cursor",
+		"Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again."},
 }
 
 // report collects what the user still has to do, and the steps that failed.
@@ -258,6 +259,11 @@ func terminalGrant(env *Env) string {
 	if len(perms) == 0 {
 		return ""
 	}
+	return terminalGrantText(perms...)
+}
+
+// terminalGrantText is the step giving the terminal app perms.
+func terminalGrantText(perms ...string) string {
 	return grant("your terminal app", "the terminal app", perms...) + " This terminal does not have it yet; do the same for " +
 		"each terminal app you run claude in, then quit and reopen the terminal."
 }
@@ -344,9 +350,7 @@ func backupStep(env *Env, opts Options, r *report) {
 	}
 	if installed {
 		r.linef("Installed the backup launcher at %s and started the hourly job.", launcher)
-		r.grants = append(r.grants, "Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > "+
-			"Full Disk Access, click +, press Command-Shift-G, paste "+launcher+" and choose Open, then make sure its switch is on. "+
-			"Until you do, every hourly backup fails.")
+		r.grants = append(r.grants, launcherGrant(launcher))
 		return
 	}
 	r.linef("Kept the existing backup launcher at %s, so the Full Disk Access grant it holds still applies, and reloaded the hourly job.",
@@ -412,6 +416,13 @@ func launcherFailure(logPath string) string {
 		return strings.TrimPrefix(last, "whatsapp-mcp-backup: ")
 	}
 	return ""
+}
+
+// launcherGrant is the step giving the backup launcher at path Full Disk Access.
+func launcherGrant(path string) string {
+	return "Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > " +
+		"Full Disk Access, click +, press Command-Shift-G, paste " + path + " and choose Open, then make sure its switch is on. " +
+		"Until you do, every hourly backup fails."
 }
 
 // grant is the step giving who (named as item in the settings list) each permission in perms.

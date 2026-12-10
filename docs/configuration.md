@@ -101,7 +101,7 @@ Cursor reads its global servers from this file:
 ~/.cursor/mcp.json
 ```
 
-It takes the same format as Claude Desktop, so the example above works unchanged. Quit Cursor completely (Cursor > Quit Cursor) and open it again.
+It takes the same format as Claude Desktop, so the example above works unchanged. Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again.
 
 To undo, delete the `whatsapp` entry from `mcpServers` and restart Cursor.
 
