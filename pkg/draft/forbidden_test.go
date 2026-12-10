@@ -517,9 +517,12 @@ func repoRoot(t *testing.T) string {
 }
 
 // listedPackage is the part of `go list -json` output the scan checks. Dir is relative to the
-// repository root for packages of this module.
+// repository root for packages inside it.
 type listedPackage struct {
+	ImportPath        string
 	Dir               string
+	Standard          bool
+	InRepo            bool // set by goList: Dir is inside the repository
 	Module            *listedModule
 	Error             *listedError
 	GoFiles           []string
@@ -547,67 +550,115 @@ type listedModule struct{ Main bool }
 
 type listedError struct{ Err string }
 
-// goListViolations checks the Go toolchain's own view of this module's packages: every file it
-// compiles, or leaves out only because of a build constraint, must be one the scan read; and a
-// package's cgo flags must be exactly the allowed ones if it has cgo files, and none otherwise.
-// Packages from other modules (the standard library, dependencies) are not checked.
+// goListViolations checks the Go toolchain's own view of every package a build uses. For each
+// package inside the repository, whatever its module (a replace directive can point another
+// module at a directory here): every file Go compiles, or leaves out only because of a build
+// constraint, must be one the scan read, and its cgo flags must be exactly the allowed ones if
+// it has cgo files, and none otherwise. Packages outside the standard library and this module
+// must also pass dependencyViolations.
 func goListViolations(pkgs []listedPackage, scanned map[string]bool) []string {
 	var out []string
 	ours := 0
 	for i := range pkgs {
 		p := &pkgs[i]
-		if p.Module == nil || !p.Module.Main {
-			continue
+		if !p.Standard && (p.Module == nil || !p.Module.Main) {
+			out = append(out, dependencyViolations(p)...)
 		}
-		ours++
-		if p.Error != nil {
-			out = append(out, p.Dir+": go list: "+p.Error.Err)
-		}
-		for _, files := range [][]string{p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles,
-			p.SwigFiles, p.SwigCXXFiles, p.SysoFiles, p.IgnoredGoFiles, p.IgnoredOtherFiles} {
-			for _, f := range files {
-				rel := filepath.ToSlash(filepath.Join(p.Dir, f))
-				if !scanned[rel] && !strings.HasSuffix(rel, "_test.go") {
-					out = append(out, rel+": compiled by Go but not read by the scan")
-				}
-			}
-		}
-		wantC, wantLD := []string(nil), []string(nil)
-		if len(p.CgoFiles) > 0 {
-			wantC, wantLD = allowedCFlags, allowedLDFlags
-		}
-		if !slices.Equal(p.CgoCFLAGS, wantC) || !slices.Equal(p.CgoLDFLAGS, wantLD) {
-			out = append(out, fmt.Sprintf("%s: cgo CFLAGS %q and LDFLAGS %q; want %q and %q", p.Dir, p.CgoCFLAGS, p.CgoLDFLAGS, wantC, wantLD))
-		}
-		if len(p.CgoCPPFLAGS)+len(p.CgoCXXFLAGS)+len(p.CgoFFLAGS)+len(p.CgoPkgConfig) > 0 {
-			out = append(out, p.Dir+": cgo CPPFLAGS, CXXFLAGS, FFLAGS and pkg-config must be empty")
+		if p.InRepo {
+			ours++
+			out = append(out, repoPackageViolations(p, scanned)...)
 		}
 	}
 	if ours == 0 {
-		out = append(out, "go list reported no package of this module")
+		out = append(out, "go list reported no package in the repository")
 	}
 	return out
 }
 
-// goList runs `go list -e -deps -json ./...` at root and returns every package, with the Dir of
-// this module's packages made relative to root. -deps includes any package of the module that
+// repoPackageViolations applies goListViolations' rules for a package inside the repository.
+func repoPackageViolations(p *listedPackage, scanned map[string]bool) []string {
+	var out []string
+	if p.Error != nil {
+		out = append(out, p.Dir+": go list: "+p.Error.Err)
+	}
+	for _, files := range [][]string{p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles,
+		p.SwigFiles, p.SwigCXXFiles, p.SysoFiles, p.IgnoredGoFiles, p.IgnoredOtherFiles} {
+		for _, f := range files {
+			rel := filepath.ToSlash(filepath.Join(p.Dir, f))
+			if !scanned[rel] && !strings.HasSuffix(rel, "_test.go") {
+				out = append(out, rel+": compiled by Go but not read by the scan")
+			}
+		}
+	}
+	wantC, wantLD := []string(nil), []string(nil)
+	if len(p.CgoFiles) > 0 {
+		wantC, wantLD = allowedCFlags, allowedLDFlags
+	}
+	if !slices.Equal(p.CgoCFLAGS, wantC) || !slices.Equal(p.CgoLDFLAGS, wantLD) {
+		out = append(out, fmt.Sprintf("%s: cgo CFLAGS %q and LDFLAGS %q; want %q and %q", p.Dir, p.CgoCFLAGS, p.CgoLDFLAGS, wantC, wantLD))
+	}
+	if len(p.CgoCPPFLAGS)+len(p.CgoCXXFLAGS)+len(p.CgoFFLAGS)+len(p.CgoPkgConfig) > 0 {
+		out = append(out, p.Dir+": cgo CPPFLAGS, CXXFLAGS, FFLAGS and pkg-config must be empty")
+	}
+	return out
+}
+
+// asmDependencies are the packages outside the standard library and this module that may hold
+// assembly, and nothing but Go and assembly. Each was reviewed when it was added; a new one
+// fails the scan until it is reviewed and listed.
+var asmDependencies = []string{"golang.org/x/sys/unix", "golang.org/x/sys/cpu",
+	"github.com/segmentio/asm/ascii", "github.com/segmentio/asm/base64", "github.com/segmentio/asm/keyset"}
+
+// dependencyViolations reports a package outside the standard library and this module that
+// holds anything but Go: no cgo, C, C++, Objective-C or .syso file, and assembly only in
+// asmDependencies. Such code is not in the repository, so the scan cannot read it.
+func dependencyViolations(p *listedPackage) []string {
+	var out []string
+	for kind, files := range map[string][]string{"cgo": p.CgoFiles, "C": p.CFiles, "C++": p.CXXFiles,
+		"Objective-C": p.MFiles, ".syso": p.SysoFiles} {
+		if len(files) > 0 {
+			out = append(out, fmt.Sprintf("%s (%s): dependency has %s files %q", p.ImportPath, p.Dir, kind, files))
+		}
+	}
+	if len(p.SFiles) > 0 && !slices.Contains(asmDependencies, p.ImportPath) {
+		out = append(out, fmt.Sprintf("%s (%s): dependency has assembly files %q and is not in asmDependencies",
+			p.ImportPath, p.Dir, p.SFiles))
+	}
+	return out
+}
+
+// releaseArchs are the GOARCH values .goreleaser.yml builds for, on darwin with cgo on.
+var releaseArchs = []string{"arm64", "amd64"}
+
+// goList runs `go list -e -deps -json ./...` at root for darwin with cgo on, once for each of
+// releaseArchs, and returns every package it reports, marking those whose directory is inside
+// root and making their Dir relative to it. -deps includes any package of the module that
 // is built only as a dependency.
 func goList(t *testing.T, root string) []listedPackage {
 	t.Helper()
+	var pkgs []listedPackage
+	for _, arch := range releaseArchs {
+		pkgs = append(pkgs, goListArch(t, root, arch)...)
+	}
+	return pkgs
+}
+
+// goListArch runs go list for one GOARCH; see goList.
+func goListArch(t *testing.T, root, arch string) []listedPackage {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "go", "list", "-e", "-deps", "-json", "./...")
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=1", "GOOS=darwin", "GOARCH="+arch)
 	b, err := cmd.Output()
-	require.NoError(t, err, "go list")
+	require.NoError(t, err, "go list for %s", arch)
 	var pkgs []listedPackage
 	dec := json.NewDecoder(bytes.NewReader(b))
 	for dec.More() {
 		var p listedPackage
 		require.NoError(t, dec.Decode(&p))
-		if p.Module != nil && p.Module.Main {
-			rel, err := filepath.Rel(root, p.Dir)
-			require.NoError(t, err)
-			p.Dir = filepath.ToSlash(rel)
+		rel, err := filepath.Rel(root, p.Dir)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			p.InRepo, p.Dir = true, filepath.ToSlash(rel)
 		}
 		pkgs = append(pkgs, p)
 	}

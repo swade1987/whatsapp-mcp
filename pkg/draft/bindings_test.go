@@ -306,14 +306,14 @@ func TestGoListRules(t *testing.T) {
 	scanned := map[string]bool{"pkg/draft/ax/ax.go": true, "pkg/draft/ax/ax_darwin.c": true, "pkg/draft/ax/ax_darwin.h": true,
 		"pkg/draft/draft.go": true}
 	ax := func() listedPackage {
-		return listedPackage{Dir: "pkg/draft/ax", Module: &listedModule{Main: true}, CgoFiles: []string{"ax.go"},
+		return listedPackage{Dir: "pkg/draft/ax", InRepo: true, Module: &listedModule{Main: true}, CgoFiles: []string{"ax.go"},
 			CFiles: []string{"ax_darwin.c"}, HFiles: []string{"ax_darwin.h"},
 			CgoCFLAGS: allowedCFlags, CgoLDFLAGS: allowedLDFlags}
 	}
-	draft := listedPackage{Dir: "pkg/draft", Module: &listedModule{Main: true}, GoFiles: []string{"draft.go"}}
+	draft := listedPackage{Dir: "pkg/draft", InRepo: true, Module: &listedModule{Main: true}, GoFiles: []string{"draft.go"}}
 	assert.Empty(t, goListViolations([]listedPackage{ax(), draft}, scanned))
 
-	zz := listedPackage{Dir: "docs/zz", Module: &listedModule{Main: true}, CgoFiles: []string{"zz.go"}, CFiles: []string{"zz.c"},
+	zz := listedPackage{Dir: "docs/zz", InRepo: true, Module: &listedModule{Main: true}, CgoFiles: []string{"zz.go"}, CFiles: []string{"zz.c"},
 		CgoCFLAGS: allowedCFlags, CgoLDFLAGS: allowedLDFlags}
 	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), draft, zz}, scanned), "a cgo package the scan did not read")
 	for name, edit := range map[string]func(*listedPackage){
@@ -338,7 +338,40 @@ func TestGoListRules(t *testing.T) {
 	flags := draft
 	flags.CgoLDFLAGS = []string{"-lsneak"}
 	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), flags}, scanned), "flags on a package without cgo files")
-	dep := listedPackage{Dir: "/elsewhere/dep", CgoFiles: []string{"dep.go"}, CgoLDFLAGS: []string{"-lz"}}
-	assert.Empty(t, goListViolations([]listedPackage{ax(), draft, dep}, scanned), "packages outside this module are not this scan's")
+	// A module inside the repository, reached through a replace directive such as
+	// `replace example.com/evil => ./.evil`, is checked like this module's own packages.
+	evil := listedPackage{ImportPath: "example.com/evil", Dir: ".evil", InRepo: true, Module: &listedModule{},
+		GoFiles: []string{"evil.go"}}
+	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), draft, evil}, scanned), "an unread Go-only package in a dot directory")
+	evil.GoFiles, evil.CgoFiles = nil, []string{"evil.go"}
+	evil.CgoCFLAGS, evil.CgoLDFLAGS = allowedCFlags, allowedLDFlags
+	scannedEvil := maps.Clone(scanned)
+	scannedEvil[".evil/evil.go"] = true
+	assert.NotEmpty(t, goListViolations([]listedPackage{ax(), draft, evil}, scannedEvil), "a cgo package in another module, even if read")
+
+	// Outside the repository: dependencies may hold Go only, apart from the standard library and
+	// the assembly packages listed in asmDependencies.
+	dep := listedPackage{ImportPath: "example.com/dep", Dir: "/elsewhere/dep", Module: &listedModule{}, GoFiles: []string{"dep.go"}}
+	assert.Empty(t, goListViolations([]listedPackage{ax(), draft, dep}, scanned), "a Go-only dependency")
+	std := listedPackage{ImportPath: "runtime/cgo", Dir: "/goroot/src/runtime/cgo", Standard: true, CgoFiles: []string{"cgo.go"},
+		CFiles: []string{"gcc_util.c"}, SFiles: []string{"asm_arm64.s"}}
+	assert.Empty(t, goListViolations([]listedPackage{ax(), draft, std}, scanned), "the standard library")
+	asm := listedPackage{ImportPath: asmDependencies[0], Dir: "/mod/asm", Module: &listedModule{}, SFiles: []string{"a.s"}}
+	assert.Empty(t, goListViolations([]listedPackage{ax(), draft, asm}, scanned), "a listed assembly dependency")
+	for name, edit := range map[string]func(*listedPackage){
+		"cgo":            func(p *listedPackage) { p.CgoFiles = []string{"dep.go"} },
+		"C":              func(p *listedPackage) { p.CFiles = []string{"dep.c"} },
+		"C++":            func(p *listedPackage) { p.CXXFiles = []string{"dep.cpp"} },
+		"Objective-C":    func(p *listedPackage) { p.MFiles = []string{"dep.m"} },
+		"assembly":       func(p *listedPackage) { p.SFiles = []string{"dep.s"} },
+		"a .syso":        func(p *listedPackage) { p.SysoFiles = []string{"dep.syso"} },
+		"asm list cgo":   func(p *listedPackage) { p.ImportPath = asmDependencies[0]; p.CFiles = []string{"asm.c"} },
+		"std look-alike": func(p *listedPackage) { p.ImportPath = "runtime/cgo"; p.CFiles = []string{"gcc_util.c"} },
+	} {
+		d := dep
+		edit(&d)
+		assert.NotEmpty(t, goListViolations([]listedPackage{ax(), draft, d}, scanned), "a dependency with %s", name)
+	}
 	assert.NotEmpty(t, goListViolations(nil, scanned), "go list reporting nothing is a failure, not a pass")
+	assert.NotEmpty(t, goListViolations([]listedPackage{dep}, scanned), "go list reporting no package in the repository")
 }
