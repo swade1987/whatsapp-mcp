@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/urfave/cli/v2"
@@ -97,6 +98,22 @@ func closeLogged(closeFn func() error, what string) {
 	}
 }
 
+// NoTranscriptionFile is the file in the state directory that turns transcription off for backups
+// run without --max-transcriptions, which includes every run of the hourly job: the launcher passes
+// no flags. Only its presence matters.
+const NoTranscriptionFile = "no-backup-transcription"
+
+// maxTranscriptions is the --max-transcriptions flag if it was given, else 0 if NoTranscriptionFile
+// exists in stateDir, else the flag's default.
+func maxTranscriptions(c *cli.Context, stateDir string) int {
+	if !c.IsSet("max-transcriptions") {
+		if _, err := os.Stat(filepath.Join(stateDir, NoTranscriptionFile)); err == nil {
+			return 0
+		}
+	}
+	return c.Int("max-transcriptions")
+}
+
 // Execute is the CLI action. The first Ctrl-C or SIGTERM cancels the run; a second one ends the
 // process at once, in case stopping hangs.
 func Execute(c *cli.Context) error {
@@ -106,7 +123,7 @@ func Execute(c *cli.Context) error {
 		ContainerDir:      c.String("container-dir"),
 		StateDir:          c.String("state-dir"),
 		BackupFile:        c.String("backup-file"),
-		MaxTranscriptions: c.Int("max-transcriptions"),
+		MaxTranscriptions: maxTranscriptions(c, c.String("state-dir")),
 		Version:           common.AppVersion.Summary,
 	})
 	if errors.Is(err, pkgbackup.ErrRunning) {
@@ -139,7 +156,8 @@ func init() {
 			&cli.StringFlag{Name: "state-dir", Usage: "where the backup, transcripts and models live",
 				Value: transcribe.DefaultConfig().StateDir},
 			&cli.StringFlag{Name: "backup-file", Usage: "backup database path (default <state-dir>/backup.sqlite)"},
-			&cli.IntFlag{Name: "max-transcriptions", Usage: "most voice notes to transcribe per run; 0 disables", Value: 20},
+			&cli.IntFlag{Name: "max-transcriptions", Usage: "most voice notes to transcribe per run; 0 disables. " +
+				"Without this flag, a file named " + NoTranscriptionFile + " in the state dir also disables", Value: 20},
 		),
 		Action: Execute,
 	})

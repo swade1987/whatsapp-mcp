@@ -115,7 +115,7 @@ The launcher spawns rather than `exec`s, because `exec` would replace the launch
 
 The trade-off is that whatever sits at that fixed path gets Full Disk Access on the next hourly run. The same goes for the transcription tools: `whatsapp-mcp backup` runs `ffmpeg` and `whisper-cli` as found on the `PATH` in the job's plist (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`), and they inherit the grant too. Replacing any of these files needs write access to those locations, which means already running as your user (or as an administrator), so this adds no new attacker. It is still the reason the path is fixed and the launcher accepts no input.
 
-The launcher always runs `whatsapp-mcp backup` with its defaults, so the `--max-transcriptions 0` flag, which turns transcription off, applies only when you run `backup` by hand. To keep the hourly job from running ffmpeg and whisper-cli at all, remove the model file (`models/ggml-large-v3-turbo.bin` in the state directory): transcription checks that ffmpeg, whisper-cli and the model all exist before it runs anything, and skips voice notes when one is missing.
+The launcher always runs `whatsapp-mcp backup` with its defaults, so the hourly job cannot be given `--max-transcriptions 0`. To keep it from running ffmpeg and whisper-cli at all, create a file named `no-backup-transcription` in the state directory: a backup run without `--max-transcriptions` then transcribes nothing. The setting lives in a file rather than in the job's arguments so the launcher can go on accepting no input. See [backup.md](backup.md#voice-note-transcription).
 
 The backup's other choices follow from its purpose, which is to keep what WhatsApp might lose:
 
