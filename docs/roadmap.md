@@ -17,7 +17,7 @@ Apple notarization
 
 Release binaries are signed with Sigstore cosign so you can check where they came from (see [verifying-releases.md](verifying-releases.md)), but they are not notarized by Apple.
 
-Notarization needs a paid Apple Developer Program membership, a Developer ID certificate, and the signing and notarization steps added to the release pipeline. That is not in place yet. It matters less than it might seem: the Homebrew formula builds whatsapp-mcp from source on your Mac, and a binary built locally is not quarantined by Gatekeeper, so it runs without warnings. Notarization would mainly help people who download a release archive directly. See the [FAQ](faq.md#why-isnt-the-binary-notarized).
+Notarization needs a paid Apple Developer Program membership, a Developer ID certificate, and the signing and notarization steps added to the release pipeline. That is not in place yet. It matters less than it might seem: the Homebrew formula builds whatsapp-mcp from source on your Mac, and a binary built locally is not quarantined by Gatekeeper, so it runs without warnings. Notarization would mainly help people who download a release archive with a web browser, which Gatekeeper blocks today because the binary is not notarized. See the [FAQ](faq.md#why-isnt-the-binary-notarized).
 
 Open enhancement requests
 -------------------------

@@ -9,7 +9,7 @@ What you need
 - **A Mac with Apple silicon or Intel, running macOS 13 Ventura or later.** whatsapp-mcp runs only on macOS. Windows: planned, being evaluated. Linux: not currently possible without an unofficial WhatsApp client. See [limitations.md](limitations.md#macos-only).
 - **The WhatsApp app for Mac**, installed, opened and signed in on the same Mac user account, with your chats loaded. whatsapp-mcp reads the database that app keeps on your Mac, so WhatsApp Web and other WhatsApp clients do not work ([limitations.md](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web)).
 - **An MCP client**: an AI assistant app that can use MCP servers. Setup configures Claude Code, Claude Desktop and Cursor for you; [configuration.md](configuration.md#other-mcp-clients) covers others.
-- **[Homebrew](https://brew.sh)**, to install whatsapp-mcp and the tools it uses to transcribe voice notes. Homebrew fully supports only Apple silicon Macs running macOS 15 Sequoia or later. On macOS 13 or 14, or on an Intel Mac, Homebrew calls your Mac unsupported: it may still work, but it may have to build `ffmpeg` and `whisper.cpp` from source, which takes much longer. See Homebrew's [support tiers](https://docs.brew.sh/Support-Tiers).
+- **[Homebrew](https://brew.sh)**, to install whatsapp-mcp and the tools it uses to transcribe voice notes. At the time of writing (2026), Homebrew fully supports only Apple silicon Macs running macOS 15 Sequoia or later. On macOS 13 or 14, or on an Intel Mac, Homebrew calls your Mac unsupported: it may still work, but it may have to build `ffmpeg` and `whisper.cpp` from source, which takes much longer. Homebrew's [support tiers](https://docs.brew.sh/Support-Tiers) page has the current list.
 - **About 1.6 GB of free disk space** for the speech recognition model that transcribes voice notes. You can skip it if you do not need voice notes transcribed.
 
 Install with Homebrew
@@ -169,7 +169,7 @@ Remove the pieces in this order. Each step undoes one thing setup or the install
 
 3. **Delete whatsapp-mcp's state directory.** It holds your backup, the voice note transcripts, the model, the backup log and the backup launcher.
 
-   Before you run this, know that it deletes your WhatsApp backup and every transcript, and cannot be undone. To keep the backup, first copy `backup.sqlite` somewhere private, as described in [backup.md](backup.md#what-the-backup-is-for).
+   This deletes your WhatsApp backup and every transcript, and cannot be undone. To keep the backup, first copy `backup.sqlite` somewhere private, as described in [backup.md](backup.md#what-the-backup-is-for).
 
    ```console
    rm -rf ~/Library/Application\ Support/whatsapp-mcp
