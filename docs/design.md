@@ -1,0 +1,125 @@
+Design decisions
+================
+
+This page records the main decisions behind whatsapp-mcp, the alternatives that were considered, and why each was turned down. It is for contributors who want to change how the project works and need to know what a change would put at risk. For how the pieces fit, see [architecture.md](architecture.md); for the guarantees, see [safety.md](safety.md).
+
+Observations marked *measured* were made against the WhatsApp app for Mac, version 26.x, on macOS 27. A later WhatsApp release can change any of them.
+
+The goals that shaped everything
+--------------------------------
+
+whatsapp-mcp exists so an AI assistant can read your WhatsApp chats and prepare replies that you send yourself. Four outcomes count as failures even if every feature works:
+
+- a message sent that you did not press send on;
+- text or clicks landing in an app other than WhatsApp;
+- a draft placed in the wrong chat, or over text you had typed;
+- any write to WhatsApp's own data.
+
+A fifth constraint came from how people use it: drafting must not interrupt whatever you are doing on the Mac, because the assistant often works while you do.
+
+Read the local database, not the WhatsApp protocol
+--------------------------------------------------
+
+**Decision:** read the database the WhatsApp app for Mac already keeps on disk (`ChatStorage.sqlite` and `ContactsV2.sqlite` in its group container), opened read-only.
+
+**Alternatives considered:**
+
+| Option | Why not |
+|---|---|
+| An unofficial protocol client, such as one built on whatsmeow or Baileys, registered as a linked device | It opens a second connection to WhatsApp's servers that WhatsApp did not authorise. WhatsApp's terms bar using the service through unauthorized or automated means, and WhatsApp can disable or suspend accounts that break them. It would also hold credentials able to send, which is exactly the capability this project refuses to have. |
+| The WhatsApp Business Platform (Cloud API) | It serves business phone numbers, not your personal chats. |
+| Exporting chats by hand | Manual, one chat at a time, and stale the moment it finishes. |
+
+The desktop app already keeps a full copy of your chats, so reading it adds no connection, no credentials and no new way to send. The cost is that the database layout is undocumented and can change in any WhatsApp update. whatsapp-mcp accepts that: a changed layout makes a read fail with an error naming the missing table or column, and nothing is ever written.
+
+*Measured:* the database opens with SQLite's `mode=ro` while WhatsApp is running, and its own chat list hides status sessions and broadcasts, so whatsapp-mcp hides them too. Otherwise a person's status updates, which carry their name, would look like a second chat with the same name.
+
+Chats are identified by their database key in every tool. Names are for display and lookup only, because two chats can share one.
+
+Place drafts through Accessibility, not keystrokes or scripts
+-------------------------------------------------------------
+
+**Decision:** navigate and set the message box through the macOS Accessibility API, called natively from Go through cgo. One-to-one chats with a known phone number are opened with `open -g whatsapp://send?phone=...`; everything else is opened by pressing its row in the chat list.
+
+**Alternatives considered:**
+
+| Option | Reaches every chat | Doesn't interrupt you | Leaves WhatsApp's data alone | Draft can be verified | No synthetic input |
+|---|---|---|---|---|---|
+| **Accessibility: background navigation, set the box's value** (chosen) | Mostly (see below) | Yes | Yes | Yes: title check and read-back | Yes |
+| Write the draft into WhatsApp's database (`ZSAVEDINPUT`) | Yes | Yes | No | No: the running app likely ignores it | Yes |
+| Copy to the clipboard for you to paste | No: you find the chat | Yes | Yes | No | Yes |
+| Simulated typing and clicking (AppleScript `keystroke`, `CGEventPost`) | Yes | No | Yes | Yes | No |
+
+Synthetic keystrokes go to whichever app has keyboard focus, not to WhatsApp. During early prototyping that is what happened: text meant for WhatsApp was typed into the app in front. That ruled out every approach built on simulated input, and it is why a test now scans the source for those APIs (see [safety.md](safety.md#it-never-sends)).
+
+Accessibility can do the job in the background. *Measured:* WhatsApp's chat title, message box and chat list each carry a stable Accessibility identifier; the message box's value can be set and read back; pressing a chat-list row opens that chat without bringing WhatsApp forward; and `open -g` with a phone link does the same for one-to-one chats.
+
+Two further findings shaped the implementation:
+
+- **Native calls, not scripting.** Looking elements up through JavaScript for Automation took up to tens of seconds and sometimes returned nothing; the same lookups through the C Accessibility API took about a tenth of a second (*measured*). The tree search also skips the message list, which is by far the largest subtree.
+- **AppKit is not used to find the frontmost app.** Its view of running apps is refreshed by the main run loop, which a Go process does not run, so it goes stale. The server asks LaunchServices (`lsappinfo`) in a fresh process each time instead.
+
+The cost is reach. *Measured:* WhatsApp's chat list exposes only the rows on screen, offers no scroll action, and its search box cannot be filled without typing. A group, which has no phone link, can only be opened when its row is visible ([#38](https://github.com/swade1987/whatsapp-mcp/issues/38)). WhatsApp updates can also rename identifiers, in which case drafting fails loudly rather than drafting into the wrong place.
+
+Refuse first, draft second
+--------------------------
+
+**Decision:** `draft_message` refuses at the first doubt and explains why, rather than trying to recover. Every check is listed in [safety.md](safety.md#when-drafting-refuses).
+
+A refused draft costs you a few seconds: you draft it yourself, or ask again later. A wrong draft costs much more: a reply in the wrong conversation, or your own half-written message overwritten. So the design trades availability for certainty, and each rule traces to a specific hazard:
+
+- **The link erases saved drafts.** *Measured:* opening a chat with `whatsapp://send?phone=` clears any unsent draft WhatsApp saved for that chat. So the link is used only on a chat with no saved draft, and only when the chat open in WhatsApp has an empty message box.
+- **WhatsApp restores saved drafts late.** A saved draft can appear in the message box a moment after the chat opens, possibly after the title has already changed. So the box must read empty on every poll for a settle window before anything is set.
+- **The link brings a windowless WhatsApp to the front.** *Measured.* So a missing window is refused before any navigation.
+- **You might be using WhatsApp.** Three options were weighed: always refuse while WhatsApp is frontmost, never refuse, or refuse only when WhatsApp is frontmost *and* the Mac has had keyboard or mouse input recently. The last was chosen, with a 3-minute threshold: it protects you while you are typing in WhatsApp, and still drafts when you have walked away with WhatsApp in front.
+- **Several assistants may draft at once.** Each MCP client session usually starts its own server process, and there is one WhatsApp window, so a file lock serialises drafts across processes.
+- **The title is the only proof of which chat is open.** So chats with no name, or a name another chat shares, are refused rather than guessed at.
+
+The text is set once, read back for an exact match, and the title is checked again afterwards. There is no retry loop, because a retry that went wrong could make things worse.
+
+Transcribe voice notes locally
+------------------------------
+
+**Decision:** transcribe voice notes on your Mac with ffmpeg and whisper.cpp, using Whisper's multilingual `large-v3-turbo` model, and cache each transcript.
+
+**Alternatives considered:**
+
+| Option | Why not |
+|---|---|
+| A cloud speech-to-text API | Your voice notes would leave your Mac and go to a third party, which breaks the local-only promise. It would also need an account and an API key. |
+| No transcription | Voice notes are a large part of many chats, and the assistant would miss them entirely. |
+| An English-only model | Many people send and receive voice notes in more than one language. |
+
+The model is about 1.6 GB, which is the main cost of this choice. Transcription is also slow enough that one `read_chat` call could run for minutes on a backlog, so each call transcribes at most five new notes and marks the rest `pending`. The cache is keyed by the message, the audio file's path and its size, so a re-downloaded file is transcribed again but an unchanged one never is. There is no cut-off date: any voice note whose audio is on disk is transcribed when it is read.
+
+The backup launcher and Full Disk Access
+----------------------------------------
+
+The hourly backup reads WhatsApp's data from a launchd job. Two macOS behaviours make that harder than it sounds:
+
+- A launchd job is its own "responsible process", so it does not inherit the Full Disk Access grant of your terminal or MCP client app. *Measured:* the same binary that could read the database from a terminal with the grant got "operation not permitted" when run as a LaunchAgent.
+- A grant on an ad hoc signed binary is tied to that exact build. Go signs binaries ad hoc, so every rebuild of `whatsapp-mcp` silently voids a grant given to it.
+
+**Decision:** a tiny, separate launcher, `whatsapp-mcp-backup`, holds the grant. It is built once and never rebuilt by a normal install. launchd runs it, and it starts `whatsapp-mcp backup` as a child process, which inherits the launcher's grant.
+
+**Alternatives considered:**
+
+| Option | Survives reinstalling whatsapp-mcp | Why not |
+|---|---|---|
+| Grant Full Disk Access to `whatsapp-mcp` itself | No | Every install voids the grant. |
+| A self-signed code-signing identity, re-signing on every install | Yes | Needs a keychain identity and signing in every build path; a plain `go install` or a downloaded binary would be unsigned and lose the grant anyway. |
+| Run the job from inside the app that already has the grant | Yes | Ties the backup to that app's process tree, which is hard to see and easy to break. |
+| **A stable launcher that spawns `whatsapp-mcp backup`** (chosen) | Yes | One small extra binary. |
+
+The launcher spawns rather than `exec`s, because `exec` would replace the launcher with `whatsapp-mcp` and make the ungranted binary the responsible process. It takes no arguments and reads no environment: the target path is fixed when it is built, so nothing can point it at another program.
+
+The trade-off is that whatever sits at that fixed path gets Full Disk Access on the next hourly run. Anything able to replace that file already runs as your user, so this adds no new attacker, but it is the reason the path is fixed and the launcher accepts no input.
+
+The backup's other choices follow from its purpose, which is to keep what WhatsApp might lose:
+
+- **Append-only.** Rows are never deleted, and triggers abort any `DELETE`. A message WhatsApp loses is kept and marked with when it went missing; an edited message keeps its earlier text.
+- **One transaction per run.** A run that fails part-way writes nothing, so a failure never marks messages as gone.
+- **A local file, not a cloud service.** No chat content leaves the Mac.
+- **No query tool.** The backup is a plain SQLite file with a documented schema ([backup.md](backup.md)), which any SQLite client, or an AI assistant with shell access, can query directly.
+- **Media is referenced, not copied.** The backup records each media file's path and type. Copying every photo and video would multiply its size.
+- **A LaunchAgent, not a daemon.** WhatsApp's data belongs to your login session, so the job runs in it.
