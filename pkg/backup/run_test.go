@@ -509,8 +509,8 @@ func TestRunMarksAbandonedRunsInterrupted(t *testing.T) {
 	}
 }
 
-// overlappingTranscriber starts a second backup of the same file while the first is transcribing,
-// as an hourly run might while a manual one is still going.
+// overlappingTranscriber starts a second backup of the same file while the first is transcribing.
+// The backup command's lock (see Lock) stops that happening, but Run does not take the lock itself.
 type overlappingTranscriber struct {
 	t         *testing.T
 	path, src string

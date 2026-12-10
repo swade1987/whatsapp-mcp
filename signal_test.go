@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,7 +62,7 @@ func exitWithin(t *testing.T, cmd *exec.Cmd, done <-chan struct{}, d time.Durati
 	case <-time.After(d):
 		_ = cmd.Process.Kill()
 		<-done
-		t.Fatalf("%s did not exit within %s of the second signal", cmd.Args[1], d)
+		t.Fatalf("%s did not exit within %s of the signal", cmd.Args[1], d)
 		return 0
 	}
 }
@@ -105,24 +106,38 @@ esac`})
 	require.Equal(t, "removed\nadding\nadded\n", string(b), "setup exited before the entry was added back")
 }
 
-// hungTranscriber returns stub ffmpeg and whisper-cli that never finish: the stub ffmpeg leaves a
-// grandchild holding its output open, so waiting for it outlasts the kill that cancellation sends.
-// The grandchild's PID is written to the returned file, and killed when the test ends.
-func hungTranscriber(t *testing.T) (path, pidFile string) {
+// slowTranscriber returns stub ffmpeg and whisper-cli on PATH. The stub ffmpeg starts a child and
+// waits for it for 30 seconds, as a long transcription would. It writes its own PID and its child's
+// to the returned file; both are killed when the test ends.
+func slowTranscriber(t *testing.T) (path, pidFile string) {
 	t.Helper()
 	pidFile = filepath.Join(t.TempDir(), "ffmpeg.pid")
 	path = stubs(t, map[string]string{
-		"ffmpeg":      `sleep 30 & echo $! > "$STUB_PID"; wait`,
+		"ffmpeg":      `sleep 30 & echo "$$ $!" > "$STUB_PID"; wait`,
 		"whisper-cli": `exit 1`,
 	})
 	t.Cleanup(func() {
-		if b, err := os.ReadFile(pidFile); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL) // only the sleep this test started
-			}
+		for _, pid := range stubPIDs(t, pidFile) {
+			_ = syscall.Kill(pid, syscall.SIGKILL) // only the processes this test started
 		}
 	})
 	return path, pidFile
+}
+
+// stubPIDs returns the PIDs the stub ffmpeg wrote, or none if it has not run.
+func stubPIDs(t *testing.T, pidFile string) []int {
+	t.Helper()
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, f := range strings.Fields(string(b)) {
+		pid, err := strconv.Atoi(f)
+		require.NoError(t, err)
+		pids = append(pids, pid)
+	}
+	return pids
 }
 
 // stateDir returns a temporary state directory holding a stand-in Whisper model, so the transcriber
@@ -135,45 +150,20 @@ func stateDir(t *testing.T) string {
 	return dir
 }
 
-// interruptTwice sends SIGINT, checks the command is still running (stuck, as the stubs make it),
-// then sends SIGINT again and returns the exit status.
-func interruptTwice(t *testing.T, cmd *exec.Cmd, done <-chan struct{}) int {
+// startServe starts serve with env added to its environment, completes the MCP handshake and calls
+// read_chat on the fixture chat that has a voice note, so serve transcribes it. It does not wait for
+// the result.
+func startServe(t *testing.T, bin, state string, env ...string) (cmd *exec.Cmd, done <-chan struct{}) {
 	t.Helper()
-	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
-	select {
-	case <-done:
-		t.Fatalf("%s exited on the first signal, so this test cannot tell the rules apart", cmd.Args[1])
-	case <-time.After(500 * time.Millisecond):
-	}
-	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
-	return exitWithin(t, cmd, done, 5*time.Second)
-}
-
-func TestBackupExitsOnASecondInterrupt(t *testing.T) {
-	bin := buildBinary(t)
-	path, pidFile := hungTranscriber(t)
-	cmd := exec.CommandContext(context.Background(), bin, "backup",
-		"--container-dir", storetest.Build(t), "--state-dir", stateDir(t))
-	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "PATH="+path, "STUB_PID="+pidFile)
-	done := start(t, cmd)
-
-	waitFor(t, pidFile, "\n") // transcription has started
-	require.Equal(t, 130, interruptTwice(t, cmd, done))
-}
-
-func TestServeExitsOnASecondInterrupt(t *testing.T) {
-	bin := buildBinary(t)
-	path, pidFile := hungTranscriber(t)
-	cmd := exec.CommandContext(context.Background(), bin, "serve",
-		"--container-dir", storetest.Build(t), "--state-dir", stateDir(t))
-	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "PATH="+path, "STUB_PID="+pidFile)
+	cmd = exec.CommandContext(context.Background(), bin, "serve", //nolint:gosec // the binary this test built
+		"--container-dir", storetest.Build(t), "--state-dir", state)
+	cmd.Env = append(append(os.Environ(), "HOME="+t.TempDir()), env...)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
-	done := start(t, cmd)
+	done = start(t, cmd)
 
-	// Read a chat with a voice note, so serve is transcribing when the signals arrive.
 	send := func(msg string) {
 		_, err := io.WriteString(stdin, msg+"\n")
 		require.NoError(t, err)
@@ -185,7 +175,86 @@ func TestServeExitsOnASecondInterrupt(t *testing.T) {
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_chat","arguments":{"chat_id":%d}}}`,
 		storetest.ChatDirect))
+	return cmd, done
+}
 
-	waitFor(t, pidFile, "\n")
+// A tool call in progress must not hold up shutdown: with real Whisper and a long voice note that
+// can take minutes, and an MCP client escalates to SIGKILL long before. The first signal stops the
+// call, the tool it started, and everything that tool started.
+func TestServeStopsMidToolCall(t *testing.T) {
+	bin := buildBinary(t)
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			path, pidFile := slowTranscriber(t)
+			cmd, done := startServe(t, bin, stateDir(t), "PATH="+path, "STUB_PID="+pidFile)
+			waitFor(t, pidFile, "\n") // transcribing
+
+			require.NoError(t, cmd.Process.Signal(sig))
+			require.Equal(t, 0, exitWithin(t, cmd, done, 5*time.Second))
+			for _, pid := range stubPIDs(t, pidFile) {
+				require.Eventually(t, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) },
+					5*time.Second, 20*time.Millisecond, "stub process %d is still running", pid)
+			}
+		})
+	}
+}
+
+// holdLock holds an exclusive SQLite lock on the database at path, creating it if needed, until the
+// test ends. whatsapp-mcp opens its databases with a busy timeout and without its signal context, so
+// it waits for the lock: a deliberate hang that lasts past the first signal.
+func holdLock(t *testing.T, path string) {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "sqlite3", path)
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	_, err = io.WriteString(stdin, "BEGIN EXCLUSIVE;\nSELECT 'locked';\n")
+	require.NoError(t, err)
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "locked\n", line)
+}
+
+// interruptTwice sends SIGINT, checks the command is still running (held up by holdLock), then sends
+// SIGINT again and returns the exit status.
+func interruptTwice(t *testing.T, cmd *exec.Cmd, done <-chan struct{}) int {
+	t.Helper()
+	// Give the command time to install its signal handling and reach the lock; a signal before
+	// that would kill it outright, which fails the test rather than passing it.
+	time.Sleep(time.Second)
+	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
+	select {
+	case <-done:
+		t.Fatalf("%s exited on the first signal, so this test cannot tell the rules apart", cmd.Args[1])
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
+	return exitWithin(t, cmd, done, 2*time.Second)
+}
+
+func TestBackupExitsOnASecondInterrupt(t *testing.T) {
+	bin := buildBinary(t)
+	state := stateDir(t)
+	holdLock(t, filepath.Join(state, "backup.sqlite"))
+	cmd := exec.CommandContext(context.Background(), bin, "backup",
+		"--container-dir", storetest.Build(t), "--state-dir", state, "--max-transcriptions", "0")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	done := start(t, cmd)
+
+	require.Equal(t, 130, interruptTwice(t, cmd, done))
+}
+
+func TestServeExitsOnASecondInterrupt(t *testing.T) {
+	bin := buildBinary(t)
+	state := stateDir(t)
+	holdLock(t, filepath.Join(state, "transcripts.sqlite"))
+	cmd := exec.CommandContext(context.Background(), bin, "serve",
+		"--container-dir", storetest.Build(t), "--state-dir", state)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	done := start(t, cmd)
+
 	require.Equal(t, 130, interruptTwice(t, cmd, done))
 }

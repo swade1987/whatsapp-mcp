@@ -28,11 +28,18 @@ type Config struct {
 func LauncherPath(stateDir string) string { return filepath.Join(stateDir, "whatsapp-mcp-backup") }
 
 // Backup runs one backup. A failure to read WhatsApp's data is recorded in the backup as a failed run.
+// If another backup of the same file is running, it returns an error wrapping pkgbackup.ErrRunning
+// and changes nothing.
 func Backup(ctx context.Context, cfg Config) (pkgbackup.Report, error) {
 	file := cfg.BackupFile
 	if file == "" {
 		file = filepath.Join(cfg.StateDir, "backup.sqlite")
 	}
+	unlock, err := pkgbackup.Lock(file)
+	if err != nil {
+		return pkgbackup.Report{}, err
+	}
+	defer unlock()
 	b, err := pkgbackup.Open(file)
 	if err != nil {
 		return pkgbackup.Report{}, err
@@ -102,6 +109,10 @@ func Execute(c *cli.Context) error {
 		MaxTranscriptions: c.Int("max-transcriptions"),
 		Version:           common.AppVersion.Summary,
 	})
+	if errors.Is(err, pkgbackup.ErrRunning) {
+		// Not a failure of this backup, so a plain message rather than a fatal log line.
+		return cli.Exit("whatsapp-mcp backup: "+err.Error(), 1)
+	}
 	if err != nil {
 		return err
 	}

@@ -5,7 +5,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,4 +83,50 @@ func TestBackupCommandRegistered(t *testing.T) {
 		return
 	}
 	t.Fatal("backup command not registered")
+}
+
+// Only one backup may run at a time. While one holds the lock file beside the backup, a second
+// must stop at once with a plain message, and must not touch the backup: in particular it must not
+// mark the first run's row interrupted.
+func TestSecondBackupStopsWhileOneIsRunning(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "whatsapp-mcp")
+	out, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, "../../..").CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	state := t.TempDir()
+	file := filepath.Join(state, "backup.sqlite")
+	b, err := backup.Open(file)
+	require.NoError(t, err)
+	_, err = b.DB().ExecContext(context.Background(),
+		`INSERT INTO backup_runs (started_at, status, version) VALUES ('2026-01-01T00:00:00Z', 'running', 'live')`)
+	require.NoError(t, err)
+	require.NoError(t, b.Close())
+
+	// Stand in for the running backup: hold the lock from this process.
+	lock, err := os.OpenFile(file+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lock.Close() })
+	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+
+	cmd := exec.CommandContext(context.Background(), bin, "backup",
+		"--container-dir", storetest.Build(t), "--state-dir", state, "--max-transcriptions", "0")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, stderr.String())
+	assert.Equal(t, 1, exit.ExitCode())
+	assert.Contains(t, stderr.String(), "another backup is running")
+	assert.NotContains(t, stderr.String(), "stacktrace", "a busy lock is not a crash")
+
+	b, err = backup.Open(file)
+	require.NoError(t, err)
+	defer func() { _ = b.Close() }()
+	var runs int
+	var status string
+	require.NoError(t, b.DB().QueryRowContext(context.Background(),
+		`SELECT count(*), max(status) FROM backup_runs`).Scan(&runs, &status))
+	assert.Equal(t, 1, runs, "the second backup must not record a run")
+	assert.Equal(t, "running", status, "the live run must not be marked interrupted")
 }
