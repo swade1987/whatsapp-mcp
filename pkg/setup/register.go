@@ -38,8 +38,9 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 //
 // An existing entry is handled by its scope and contents, as `claude mcp get whatsapp` reports them:
 //   - In user scope, running bin with serve as its first argument: unchanged, whatever else it sets.
-//   - In user scope, running another binary with exactly `serve`: removed and added again for bin,
-//     keeping its environment variables, and the outcome is Updated.
+//   - In user scope, running another binary with exactly `serve`, or with no arguments: removed and added
+//     again for bin, keeping its environment variables, and the outcome is Updated.
+//   - In user scope, with arguments that do not start with serve: left alone, and the error says so.
 //   - In user scope, running another binary with more arguments: left alone, and the error gives the
 //     commands to update it by hand. get prints arguments joined by spaces, so an argument that
 //     contains a space (such as a path under Application Support) cannot be rebuilt exactly.
@@ -65,15 +66,19 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	}
 
 	e := parseMCPGet(out)
-	current := e.command == bin && (e.args == serveArg || strings.HasPrefix(e.args, serveArg+" "))
+	runsServe := e.args == serveArg || strings.HasPrefix(e.args, serveArg+" ")
 	switch {
-	case current:
+	case e.command == bin && runsServe:
 		return Unchanged, nil
 	case e.scope != "user":
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code in %s scope runs %q and takes priority over "+
 			"user scope, so setup left it alone; remove it with `claude mcp remove whatsapp -s %s` and run setup again",
 			e.scope, e.command, e.scope)
-	case e.args != serveArg:
+	case e.args != "" && !runsServe:
+		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, which do not start "+
+			"with %q, so setup cannot tell what it runs and left it alone; remove it with `claude mcp remove whatsapp -s user` "+
+			"and run setup again", e.command, e.args, serveArg)
+	case e.args != "" && e.args != serveArg:
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, so setup left it alone "+
 			"rather than guess where one argument ends and the next begins. To update it, run `claude mcp remove whatsapp -s user`, "+
 			"then `%s`, and before running that, append your other arguments to it, quoting any that contain spaces: %s "+
@@ -164,8 +169,9 @@ func parseMCPGet(out []byte) mcpEntry {
 // though a rewritten file has its keys sorted and indented by two spaces, and a key that appears
 // twice in an object keeps only its last value (as JSON parsers read it anyway).
 //
-// Before an existing file is first rewritten, it is copied to <file>.bak with the same mode, and that
-// path is returned as backup. An existing .bak is never replaced, so it keeps the original config.
+// Before an existing file is first rewritten, it is copied to <file>.bak with the same mode. An existing
+// .bak is never replaced, so it keeps the original config. Whenever an existing file is rewritten, the
+// .bak's path is returned as backup, so the caller can say where the original is.
 // The new file is written to a temporary file and renamed into place. A missing
 // file is created with mode 0600, in a 0700 directory if that is missing too; an empty file counts as
 // {}. A symlink is followed so the file it points to is updated; a symlink to a missing file is left
@@ -200,7 +206,10 @@ func RegisterJSONClient(configPath, bin string) (outcome Outcome, backup string,
 	if backup, err = backUp(target, existing, mode); err != nil {
 		return Unchanged, "", fmt.Errorf("back up %s: %w", configPath, err)
 	}
-	if err := writeAtomic(target, append(out, '\n'), mode); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return Unchanged, backup, fmt.Errorf("create %s: %w", filepath.Dir(target), err)
+	}
+	if err := replaceFile(target, bytes.NewReader(append(out, '\n')), mode); err != nil {
 		return Unchanged, backup, fmt.Errorf("write %s: %w", configPath, err)
 	}
 	if had {
@@ -245,7 +254,10 @@ func setEntry(entry map[string]json.RawMessage, bin string) (changed bool, err e
 	}
 	var args []any
 	if raw, ok := entry["args"]; ok && string(raw) != "null" {
-		if json.Unmarshal(raw, &args) != nil || (len(args) > 0 && args[0] != serveArg) {
+		if json.Unmarshal(raw, &args) != nil {
+			return false, fmt.Errorf("has args %s, which must be a list such as [\"serve\"], so setup cannot tell what it runs", raw)
+		}
+		if len(args) > 0 && args[0] != serveArg {
 			return false, fmt.Errorf("has args %s, which do not start with %q, so setup cannot tell what it runs", raw, serveArg)
 		}
 	}
@@ -289,18 +301,18 @@ func readConfig(configPath string) (target string, data []byte, mode os.FileMode
 
 // backUp copies data, the current contents of target, to target+".bak" with mode, unless that file
 // already exists: the first backup holds the config as it was before setup ever changed it. It
-// returns the backup's path, or "" if nothing was written.
+// returns the backup's path, whether written now or already there, or "" if target did not exist.
 func backUp(target string, data []byte, mode os.FileMode) (string, error) {
 	if data == nil {
 		return "", nil
 	}
 	backup := target + ".bak"
 	if _, err := os.Lstat(backup); err == nil {
-		return "", nil
+		return backup, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := writeAtomic(backup, data, mode); err != nil {
+	if err := replaceFile(backup, bytes.NewReader(data), mode); err != nil {
 		return "", err
 	}
 	return backup, nil
@@ -332,36 +344,4 @@ func encode(v any, indent string) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
-}
-
-// writeAtomic replaces path with data via a temporary file in the same directory, so a crash part-way
-// through never leaves a truncated config.
-func writeAtomic(path string, data []byte, mode os.FileMode) (err error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

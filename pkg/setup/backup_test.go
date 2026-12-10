@@ -46,13 +46,6 @@ func (f *backupFixture) install() (launcher string, installed bool, err error) {
 	return InstallBackupAgent(f.state, f.src, f.home, f.launchctl)
 }
 
-func readText(t *testing.T, path string) string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return string(b)
-}
-
 func (f *backupFixture) plistPath() string {
 	return filepath.Join(f.home, "Library", "LaunchAgents", "com.swade1987.whatsapp-mcp.backup.plist")
 }
@@ -222,6 +215,9 @@ func TestInstallBackupAgentKeepsAccessSignalAfterFailedBootstrap(t *testing.T) {
 	require.False(t, installed)
 	require.NoFileExists(t, filepath.Join(f.state, "whatsapp-mcp-backup"), "a launcher that never ran is removed")
 	require.NoFileExists(t, f.plistPath())
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	require.Equal(t, []string{"bootout", domain + "/com.swade1987.whatsapp-mcp.backup"}, f.calls[len(f.calls)-1],
+		"a job launchd half-loaded is unloaded before its files are removed")
 
 	_, installed, err = f.install()
 	require.NoError(t, err)
@@ -240,7 +236,7 @@ func TestInstallBackupAgentBootstrapFailureWithExistingLauncher(t *testing.T) {
 	require.ErrorContains(t, err, "Input/output error")
 	require.ErrorContains(t, err, "next login")
 	require.ErrorContains(t, err, fmt.Sprintf("launchctl bootstrap gui/%d '%s'", os.Getuid(), f.plistPath()))
-	require.Equal(t, "granted launcher", readText(t, launcher))
+	require.Equal(t, "granted launcher", readFile(t, launcher))
 	require.FileExists(t, f.plistPath())
 }
 
@@ -258,7 +254,7 @@ func TestInstallBackupAgentRefusesSymlinkedPlist(t *testing.T) {
 	info, err := os.Lstat(f.plistPath())
 	require.NoError(t, err)
 	require.NotZero(t, info.Mode()&os.ModeSymlink)
-	require.Equal(t, "managed elsewhere", readText(t, target))
+	require.Equal(t, "managed elsewhere", readFile(t, target))
 	require.Empty(t, f.calls)
 }
 
@@ -283,5 +279,9 @@ func TestReplaceFileCreatesDestinationOnlyWhenComplete(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "launcher")
 
 	require.NoError(t, replaceFile(dst, &probeReader{t: t, dst: dst}, 0o700))
-	require.Equal(t, "launcher", readText(t, dst))
+	require.Equal(t, "launcher", readFile(t, dst))
+}
+
+func TestShellQuoteEscapesApostrophes(t *testing.T) {
+	require.Equal(t, `'/Users/o'\''brien/x y'`, shellQuote("/Users/o'brien/x y"))
 }
