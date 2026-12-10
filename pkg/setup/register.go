@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 )
 
@@ -19,132 +18,249 @@ const (
 	Unchanged Outcome = "unchanged"
 	// Added means the client had no whatsapp entry and one was added.
 	Added Outcome = "added"
-	// Updated means the client's whatsapp entry pointed elsewhere and was replaced.
+	// Updated means the client's whatsapp entry ran another binary and now runs this one.
 	Updated Outcome = "updated"
 )
 
-// serverName is the name whatsapp-mcp is registered under in every MCP client.
-const serverName = "whatsapp"
+const (
+	// serverName is the name whatsapp-mcp is registered under in every MCP client.
+	serverName = "whatsapp"
+	// serveArg is the subcommand every client runs.
+	serveArg = "serve"
+)
 
-// RegisterClaudeCode registers bin with Claude Code for the current user as
-// `claude mcp add -s user whatsapp -- <bin> serve`. run executes a command and returns its standard
-// output; lookPath finds a command on PATH.
+// Runner runs name with args in dir and returns what it wrote to standard output and standard error.
+type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err error)
+
+// RegisterClaudeCode registers bin with Claude Code in user scope, as
+// `claude mcp add -s user whatsapp -- <bin> serve`. lookPath finds a command on PATH; home is the
+// directory `claude mcp get` runs from, because which local-scope entry it reports depends on it.
 //
-// If `claude mcp get whatsapp` shows an entry whose command is bin with the single argument serve,
-// nothing changes. If it shows any other command or arguments, the entry is removed from user scope
-// and added again, and the outcome is Updated. If that removal fails (the entry lives in another
-// scope), nothing is added and the error says how to remove it. If the claude CLI is missing,
-// nothing is run and the error names it.
-func RegisterClaudeCode(
-	run func(name string, args ...string) ([]byte, error), lookPath func(string) (string, error), bin string,
-) (Outcome, error) {
+// An existing entry is handled by its scope and contents, as `claude mcp get whatsapp` reports them:
+//   - In user scope, running bin with serve as its first argument: unchanged, whatever else it sets.
+//   - In user scope, running another binary with exactly `serve`: removed and added again for bin,
+//     keeping its environment variables, and the outcome is Updated.
+//   - In user scope, running another binary with more arguments: left alone, and the error gives the
+//     commands to update it by hand. get prints arguments joined by spaces, so an argument that
+//     contains a space (such as a path under Application Support) cannot be rebuilt exactly.
+//   - In local or project scope: that entry wins over user scope, so the user scope is not touched.
+//     If it is stale, the error names its scope and the command to remove it.
+//
+// If the claude CLI is missing, nothing is run and the error names it. Errors include claude's stderr.
+func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home, bin string) (Outcome, error) {
 	claude, err := lookPath("claude")
 	if err != nil {
 		return Unchanged, fmt.Errorf("the claude command was not found on PATH, so Claude Code cannot be registered; "+
 			"install Claude Code first: %w", err)
 	}
-	outcome := Added
-	if out, err := run(claude, "mcp", "get", serverName); err == nil {
-		command, args := parseMCPGet(out)
-		if command == bin && args == "serve" {
-			return Unchanged, nil
+	out, errOut, err := run(home, claude, "mcp", "get", serverName)
+	if err != nil {
+		if !bytes.Contains(errOut, []byte("No MCP server named")) {
+			return Unchanged, commandError("claude mcp get "+serverName, errOut, err)
 		}
-		if _, err := run(claude, "mcp", "remove", "-s", "user", serverName); err != nil {
-			return Unchanged, fmt.Errorf("a whatsapp server running %q is registered with Claude Code outside user scope, "+
-				"so it was left alone; "+
-				"remove it with `claude mcp remove whatsapp` and run setup again: %w", command, err)
+		if _, errOut, err := run(home, claude, addArgs(bin, nil)...); err != nil {
+			return Unchanged, commandError("claude mcp add", errOut, err)
 		}
-		outcome = Updated
+		return Added, nil
 	}
-	if _, err := run(claude, "mcp", "add", "-s", "user", serverName, "--", bin, "serve"); err != nil {
-		if outcome == Updated {
-			return Unchanged, fmt.Errorf("the old whatsapp entry was removed from Claude Code, but adding the new one failed; "+
-				"run setup again: claude mcp add: %w", err)
-		}
-		return Unchanged, fmt.Errorf("claude mcp add: %w", err)
+
+	e := parseMCPGet(out)
+	current := e.command == bin && (e.args == serveArg || strings.HasPrefix(e.args, serveArg+" "))
+	switch {
+	case current:
+		return Unchanged, nil
+	case e.scope != "user":
+		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code in %s scope runs %q and takes priority over "+
+			"user scope, so setup left it alone; remove it with `claude mcp remove whatsapp -s %s` and run setup again",
+			e.scope, e.command, e.scope)
+	case e.args != serveArg:
+		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, so setup left it alone "+
+			"rather than guess how to rebuild them; update it with `claude mcp remove whatsapp -s user` and then "+
+			"`claude %s` (quote any argument that contains a space)",
+			e.command, e.args, manualAdd(bin, e))
 	}
-	return outcome, nil
+	if _, errOut, err := run(home, claude, "mcp", "remove", "-s", "user", serverName); err != nil {
+		return Unchanged, commandError("claude mcp remove -s user "+serverName, errOut, err)
+	}
+	if _, errOut, err := run(home, claude, addArgs(bin, e.env)...); err != nil {
+		return Unchanged, fmt.Errorf("the old whatsapp entry was removed from Claude Code, but adding the new one failed; "+
+			"run setup again: %w", commandError("claude mcp add", errOut, err))
+	}
+	return Updated, nil
 }
 
-// parseMCPGet reads the Command and Args lines from `claude mcp get` output. Either is empty if absent.
-func parseMCPGet(out []byte) (command, args string) {
+// addArgs is the argument list for `claude mcp add` registering bin with env (KEY=value entries).
+func addArgs(bin string, env []string) []string {
+	args := []string{"mcp", "add", "-s", "user", serverName}
+	for _, kv := range env {
+		args = append(args, "-e", kv)
+	}
+	return append(args, "--", bin, serveArg)
+}
+
+// manualAdd is the `claude` argument string that re-adds e for bin with e's environment and arguments.
+func manualAdd(bin string, e mcpEntry) string {
+	args := addArgs(bin, e.env)
+	return strings.Join(args[:len(args)-1], " ") + " " + e.args
+}
+
+// commandError describes a failed command, including what it wrote to stderr.
+func commandError(what string, stderr []byte, err error) error {
+	if msg := strings.TrimSpace(string(stderr)); msg != "" {
+		return fmt.Errorf("%s: %s: %w", what, msg, err)
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+// mcpEntry is what `claude mcp get` reports about a server.
+type mcpEntry struct {
+	scope, command, args string
+	env                  []string
+}
+
+// parseMCPGet reads the Scope, Command, Args and Environment lines from `claude mcp get` output.
+// The scope is "user", "local" or "project" (the first word of the Scope line, lower-cased).
+func parseMCPGet(out []byte) mcpEntry {
+	var e mcpEntry
+	inEnv := false
 	for _, line := range strings.Split(string(out), "\n") {
+		indented := strings.HasPrefix(line, "    ")
 		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "Command:"); ok {
-			command = strings.TrimSpace(v)
+		if inEnv && indented && line != "" {
+			e.env = append(e.env, line)
+			continue
+		}
+		inEnv = false
+		if v, ok := strings.CutPrefix(line, "Scope:"); ok {
+			if f := strings.Fields(v); len(f) > 0 {
+				e.scope = strings.ToLower(f[0])
+			}
+		} else if v, ok := strings.CutPrefix(line, "Command:"); ok {
+			e.command = strings.TrimSpace(v)
 		} else if v, ok := strings.CutPrefix(line, "Args:"); ok {
-			args = strings.TrimSpace(v)
+			e.args = strings.TrimSpace(v)
+		} else if line == "Environment:" {
+			inEnv = true
 		}
 	}
-	return command, args
+	return e
 }
 
-// RegisterJSONClient sets mcpServers.whatsapp to {"command": bin, "args": ["serve"]} in the JSON
-// config at configPath, as used by Claude Desktop and Cursor. Every other key is kept. The file is
-// created (mode 0600) if missing; an existing file keeps its mode, and a symlink is followed so the
-// file it points to is updated. A file that cannot be parsed as a JSON object is left untouched and
-// the error names it. The outcome is Unchanged when the entry was already correct and nothing was
-// written, Updated when an existing whatsapp entry was replaced, and Added otherwise.
-func RegisterJSONClient(configPath, bin string) (Outcome, error) {
+// RegisterJSONClient points mcpServers.whatsapp at bin in the JSON config at configPath, as used by
+// Claude Desktop and Cursor.
+//
+// Only the entry's command is set. Its other keys (env, for example) are kept, and so are its args
+// if the first is "serve"; otherwise args becomes ["serve"]. Everything else in the file is kept,
+// though a rewritten file has its keys sorted and indented by two spaces, and a key that appears
+// twice in an object keeps only its last value (as JSON parsers read it anyway).
+//
+// Before an existing file is rewritten, it is copied to <file>.bak with the same mode, and that path
+// is returned as backup. The new file is written to a temporary file and renamed into place. A missing
+// file is created with mode 0600, in a 0700 directory if that is missing too; an empty file counts as
+// {}. A symlink is followed so the file it points to is updated; a symlink to a missing file is left
+// alone. A file that cannot be read as a JSON object (including JSON with comments) is never
+// changed, and the error names it.
+func RegisterJSONClient(configPath, bin string) (outcome Outcome, backup string, err error) {
 	target, existing, mode, err := readConfig(configPath)
 	if err != nil {
-		return Unchanged, err
+		return Unchanged, "", err
 	}
-	root := map[string]json.RawMessage{}
-	if len(bytes.TrimSpace(existing)) > 0 {
-		if root, err = decodeObject(existing); err != nil {
-			return Unchanged, fmt.Errorf("%s was left unchanged because it could not be read as a JSON object (%v); "+
-				"fix or move it and run setup again",
-				configPath, err)
-		}
+	root, servers, entry, had, err := decodeConfig(configPath, existing)
+	if err != nil {
+		return Unchanged, "", err
 	}
-	servers := map[string]json.RawMessage{}
-	if raw, ok := root["mcpServers"]; ok {
-		if servers, err = decodeObject(raw); err != nil {
-			return Unchanged, fmt.Errorf("%s was left unchanged because its mcpServers entry could not be read as a JSON object (%v)",
-				configPath, err)
-		}
+	if !setEntry(entry, bin) {
+		return Unchanged, "", nil
 	}
-	want := map[string]any{"command": bin, "args": []string{"serve"}}
-	existingEntry, had := servers[serverName]
-	if had && sameJSON(existingEntry, want) {
-		return Unchanged, nil
-	}
-	if servers[serverName], err = json.Marshal(want); err != nil {
-		return Unchanged, err
+	if servers[serverName], err = encode(entry, ""); err != nil {
+		return Unchanged, "", err
 	}
 	if root["mcpServers"], err = encode(servers, ""); err != nil {
-		return Unchanged, err
+		return Unchanged, "", err
 	}
 	out, err := encode(root, "  ")
 	if err != nil {
-		return Unchanged, err
+		return Unchanged, "", err
+	}
+	if existing != nil {
+		backup = target + ".bak"
+		if err := writeAtomic(backup, existing, mode); err != nil {
+			return Unchanged, "", fmt.Errorf("back up %s: %w", configPath, err)
+		}
 	}
 	if err := writeAtomic(target, append(out, '\n'), mode); err != nil {
-		return Unchanged, fmt.Errorf("write %s: %w", configPath, err)
+		return Unchanged, backup, fmt.Errorf("write %s: %w", configPath, err)
 	}
 	if had {
-		return Updated, nil
+		return Updated, backup, nil
 	}
-	return Added, nil
+	return Added, backup, nil
 }
 
-// readConfig resolves configPath through any symlink and reads it. A missing file reads as empty,
-// with mode 0600 for when it is created.
-func readConfig(configPath string) (target string, data []byte, mode os.FileMode, err error) {
-	target, err = filepath.EvalSymlinks(configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return configPath, nil, 0o600, nil
+// decodeConfig parses a client config into its top level, its mcpServers object and the whatsapp
+// entry (empty, with had false, if there is none). Each must be a JSON object.
+func decodeConfig(configPath string, existing []byte) (root, servers, entry map[string]json.RawMessage, had bool, err error) {
+	unreadable := func(what string, err error) error {
+		return fmt.Errorf("%s was left unchanged because %s could not be read as a JSON object (%v)", configPath, what, err)
 	}
-	if err != nil {
-		return "", nil, 0, fmt.Errorf("resolve %s: %w", configPath, err)
+	root, servers, entry = map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(existing)) > 0 {
+		if root, err = decodeObject(existing); err != nil {
+			return nil, nil, nil, false, fmt.Errorf("%w; JSON with comments or trailing commas is not supported, "+
+				"so fix or move the file and run setup again", unreadable("it", err))
+		}
+	}
+	if raw, ok := root["mcpServers"]; ok {
+		if servers, err = decodeObject(raw); err != nil {
+			return nil, nil, nil, false, unreadable("its mcpServers entry", err)
+		}
+	}
+	var raw json.RawMessage
+	if raw, had = servers[serverName]; had {
+		if entry, err = decodeObject(raw); err != nil {
+			return nil, nil, nil, false, unreadable("its mcpServers.whatsapp entry", err)
+		}
+	}
+	return root, servers, entry, had, nil
+}
+
+// setEntry points entry at bin, keeping args that start with "serve", and reports whether it changed.
+func setEntry(entry map[string]json.RawMessage, bin string) bool {
+	changed := false
+	var command string
+	if json.Unmarshal(entry["command"], &command) != nil || command != bin {
+		entry["command"], _ = json.Marshal(bin) //nolint:errchkjson // marshaling a string cannot fail
+		changed = true
+	}
+	var args []any
+	if json.Unmarshal(entry["args"], &args) != nil || len(args) == 0 || args[0] != serveArg {
+		entry["args"] = json.RawMessage(`["serve"]`)
+		changed = true
+	}
+	return changed
+}
+
+// readConfig resolves configPath through any symlink and reads it. A missing file reads as nil, with
+// mode 0600 for when it is created. A symlink whose target is missing is an error.
+func readConfig(configPath string) (target string, data []byte, mode os.FileMode, err error) {
+	if info, err := os.Lstat(configPath); errors.Is(err, os.ErrNotExist) {
+		return configPath, nil, 0o600, nil
+	} else if err != nil {
+		return "", nil, 0, fmt.Errorf("check %s: %w", configPath, err)
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		if target, err = filepath.EvalSymlinks(configPath); err != nil {
+			dest, _ := os.Readlink(configPath)
+			return "", nil, 0, fmt.Errorf("%s is a symlink to %s, which could not be opened (%v), so it was left unchanged; "+
+				"create that file or remove the link, then run setup again", configPath, dest, err)
+		}
+	} else {
+		target = configPath
 	}
 	info, err := os.Stat(target)
 	if err != nil {
 		return "", nil, 0, fmt.Errorf("stat %s: %w", configPath, err)
 	}
-	data, err = os.ReadFile(target)
-	if err != nil {
+	if data, err = os.ReadFile(target); err != nil {
 		return "", nil, 0, fmt.Errorf("read %s: %w", configPath, err)
 	}
 	return target, data, info.Mode().Perm(), nil
@@ -160,19 +276,6 @@ func decodeObject(data []byte) (map[string]json.RawMessage, error) {
 		return nil, errors.New("found null")
 	}
 	return m, nil
-}
-
-// sameJSON reports whether raw decodes to the same value as want.
-func sameJSON(raw json.RawMessage, want any) bool {
-	if raw == nil {
-		return false
-	}
-	var got, norm any
-	b, err := json.Marshal(want)
-	if err != nil || json.Unmarshal(b, &norm) != nil || json.Unmarshal(raw, &got) != nil {
-		return false
-	}
-	return reflect.DeepEqual(got, norm)
 }
 
 // encode marshals v without HTML escaping, so characters such as & and < in other entries are kept as written.
