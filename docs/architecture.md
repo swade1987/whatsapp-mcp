@@ -1,0 +1,221 @@
+Architecture
+============
+
+whatsapp-mcp is one Go binary for macOS with two commands. `whatsapp-mcp serve` is the MCP server your MCP client starts and talks to over stdin and stdout. `whatsapp-mcp backup` copies WhatsApp's messages into a private database, and an hourly launchd job runs it through a small launcher program. This page shows how the pieces fit, what `draft_message` checks before it touches WhatsApp, and where each file lives on disk.
+
+For the reasoning behind these choices, see [design.md](design.md). For the guarantees they add up to, see [safety.md](safety.md).
+
+Components
+----------
+
+```mermaid
+flowchart LR
+    client["MCP client<br/>(your AI assistant app)"]
+
+    subgraph serve["whatsapp-mcp serve"]
+        tools["tools<br/>pkg/commands/serve"]
+        store["store<br/>pkg/store"]
+        transcribe["transcribe<br/>pkg/transcribe"]
+        draft["draft<br/>pkg/draft"]
+        ax["ax (cgo)<br/>pkg/draft/ax"]
+    end
+
+    subgraph wa["WhatsApp desktop app"]
+        db[("ChatStorage.sqlite<br/>ContactsV2.sqlite")]
+        media["Message/ media files"]
+        ui["WhatsApp window"]
+    end
+
+    subgraph tools_ext["Local tools"]
+        ffmpeg["ffmpeg"]
+        whisper["whisper-cli + model"]
+    end
+
+    subgraph state["~/Library/Application Support/whatsapp-mcp"]
+        cache[("transcripts.sqlite")]
+        lock["draft.lock"]
+    end
+
+    macos["macOS: lsappinfo, ioreg, open -g"]
+
+    client -- "stdio (MCP)" --> tools
+    tools --> store
+    tools --> transcribe
+    tools --> draft
+    store -- "read-only" --> db
+    transcribe -- "reads audio" --> media
+    transcribe --> ffmpeg
+    transcribe --> whisper
+    transcribe --> cache
+    draft --> store
+    draft --> lock
+    draft --> macos
+    draft --> ax
+    ax -- "Accessibility API" --> ui
+```
+
+| Component | What it does |
+|---|---|
+| `pkg/commands/serve` | Defines the five MCP tools (`list_chats`, `read_chat`, `search_messages`, `find_contact`, `draft_message`) and the instructions the server sends to the client. See `tools.go`. |
+| `pkg/store` | Opens WhatsApp's `ChatStorage.sqlite` and `ContactsV2.sqlite` read-only and answers every query. Lists only the chats WhatsApp's own chat list shows (status sessions and broadcasts are left out). |
+| `pkg/transcribe` | Turns voice notes into text with ffmpeg and whisper.cpp on your Mac, and caches each transcript so a note is transcribed once. |
+| `pkg/draft` | The drafting procedure: every refusal check, the cross-process lock, navigation, and read-back verification. |
+| `pkg/draft/ax` | The cgo layer over the macOS Accessibility API. It reads element attributes, presses chat-list rows, and sets the message box's value. Nothing else. |
+| `pkg/backup`, `pkg/commands/backup` | The `backup` command and the backup database it writes. |
+| `cmd/whatsapp-mcp-backup` | The launcher launchd runs every hour. It holds the Full Disk Access grant and starts `whatsapp-mcp backup` as a child process. |
+
+How a tool call flows
+---------------------
+
+Reading is a straight line: the client calls `list_chats`, `read_chat`, `search_messages` or `find_contact`, the server queries WhatsApp's database through its read-only connection, and returns JSON. `read_chat` also asks `pkg/transcribe` about any voice notes in the page of messages. A voice note whose audio is on disk is looked up in the transcript cache and, on a miss, converted to 16 kHz WAV with ffmpeg and transcribed with `whisper-cli`. At most five uncached notes are transcribed per call; the rest come back as `pending` and are transcribed on a later read.
+
+Message text and transcripts are capped at 4,000 characters in tool output, with ` [truncated]` marking a cut.
+
+Drafting is where the care goes, because it is the only tool that touches the WhatsApp app.
+
+`draft_message`, step by step
+-----------------------------
+
+`draft_message` takes a `chat_id` and the draft `text`. It refuses at the first check that fails, and each refusal comes back to the client as an error that says what you or the assistant should do next. The order below is the order of the code in `pkg/draft/draft.go`.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as MCP client
+    participant D as draft (pkg/draft)
+    participant DB as WhatsApp database (read-only)
+    participant M as macOS
+    participant L as draft.lock
+    participant W as WhatsApp (Accessibility)
+
+    C->>D: draft_message(chat_id, text)
+    Note over D: Refuse if the text is empty
+    D->>DB: Load the chat by id
+    Note over D: Refuse if no chat has that id, if it is a status or broadcast session, or if it has no name
+    D->>DB: Find listed chats with the same name
+    Note over D: Refuse if another chat has the same name
+    D->>W: Connect to the running app
+    Note over D: Refuse if WhatsApp is not running or Accessibility is not granted
+    D->>W: Is there a window, and is the chat list showing?
+    Note over D: Refuse if there is no window, or no chat list (for example, WhatsApp is locked)
+    D->>M: Which app is frontmost? (lsappinfo)
+    opt WhatsApp is frontmost, or the frontmost app is unknown
+        D->>M: Seconds since last keyboard or mouse input (ioreg)
+        Note over D: Refuse if idle time cannot be read or is under 3 minutes
+    end
+    D->>L: Take the exclusive lock
+    Note over D: Refuse if another draft holds it for more than 30 seconds
+    Note over D: Repeat the window, chat list, frontmost and idle checks under the lock
+    D->>W: Read the open chat's title
+    alt The chat is already open
+        Note over D: No navigation (the live message box is checked below)
+    else The chat has a phone number
+        D->>DB: Does the chat have a saved, unsent draft?
+        Note over D: Refuse if it has one, or one that cannot be read (the link would erase it)
+        D->>W: Read the open chat's message box
+        Note over D: Refuse if it holds text (the link could erase it)
+        D->>M: open -g whatsapp://send?phone=DIGITS (opens the chat in the background)
+    else No phone number (groups and some contacts)
+        D->>DB: Does the chat have a saved, unsent draft?
+        Note over D: Refuse if it has one, or one that cannot be read
+        D->>W: Read the visible chat-list rows
+        Note over D: Refuse if two visible rows have the chat's name
+        opt Row not visible and the chat is archived
+            D->>W: Press the Archived entry, then look for the row again
+            Note over D: Refuse if the Archived entry is not visible
+        end
+        Note over D: Refuse if the row is still not visible
+        D->>W: Press the chat's row
+    end
+    loop Up to 5 seconds
+        D->>W: Read the open chat's title
+    end
+    Note over D: Stop if the title never matches. The message box is not touched
+    loop For a 500 ms settle window
+        D->>W: Read the message box
+    end
+    Note over D: Refuse if the box holds text at any read (WhatsApp can restore a saved draft a moment after opening)
+    D->>W: Re-read the title
+    Note over D: Stop if WhatsApp switched chats
+    D->>W: Set the message box's value (once)
+    loop Up to 5 seconds
+        D->>W: Read the message box back
+    end
+    Note over D: Fail if it never reads back exactly as the draft
+    D->>W: Re-read the title
+    Note over D: Fail, and warn the draft may be in the wrong chat, if WhatsApp switched chats
+    D->>L: Release the lock
+    D-->>C: chat_id, chat_name, text, verified: true
+```
+
+A few things the diagram compresses:
+
+- **The lock is a file lock** (`flock`) on `draft.lock` in the state directory, so it serialises drafts across every `serve` process on your Mac, not only within one. Each MCP client session usually starts its own server process, and two drafts at once would race the single WhatsApp window.
+- **The frontmost app is read from LaunchServices** (`/usr/bin/lsappinfo`) in a fresh process each time. If it cannot be determined, the code treats it as possibly WhatsApp. Idle time is `HIDIdleTime` from `/usr/sbin/ioreg`, which counts keyboard and mouse input to the whole Mac.
+- **Names are compared exactly**, after stripping the invisible left-to-right and right-to-left marks WhatsApp puts in some labels and the surrounding spaces.
+- **The link is `open -g`**, which opens the chat without bringing WhatsApp forward. It only works for one-to-one chats with a known phone number. Everything else is opened by pressing its row in the chat list, which only exposes the rows currently on screen. See [limitations.md](limitations.md).
+
+Backup data flow
+----------------
+
+The backup runs outside the MCP server. It needs no MCP client and does not touch the WhatsApp app, only its database. The full reference is [backup.md](backup.md).
+
+```mermaid
+flowchart TD
+    launchd["launchd<br/>(every hour, and at load)"]
+    launcher["whatsapp-mcp-backup<br/>(holds Full Disk Access)"]
+    cmd["whatsapp-mcp backup"]
+    src[("WhatsApp's ChatStorage.sqlite<br/>and ContactsV2.sqlite")]
+    bk[("backup.sqlite")]
+    tr["transcribe<br/>(up to 20 new voice notes per run)"]
+    cache[("transcripts.sqlite")]
+    log["backup.log"]
+
+    launchd --> launcher
+    launcher -- "spawns as a child,<br/>which inherits the grant" --> cmd
+    cmd -- "read-only snapshot" --> src
+    cmd -- "one IMMEDIATE transaction:<br/>upsert chats and messages,<br/>mark missing rows gone" --> bk
+    cmd --> tr
+    tr --> cache
+    tr -- "fill empty transcripts only" --> bk
+    cmd -- "one JSON line per run" --> log
+```
+
+In order, one run:
+
+1. launchd starts `whatsapp-mcp-backup`. The launcher takes no arguments and no environment; the path of `whatsapp-mcp` is fixed when the launcher is built (`cmd/whatsapp-mcp-backup/main.go`).
+2. The launcher spawns `whatsapp-mcp backup` as a child, rather than replacing itself with it, so the child runs under the launcher's Full Disk Access grant.
+3. `backup` opens WhatsApp's databases read-only. If Full Disk Access is missing, it records a `failed` run naming the launcher and the System Settings pane, and exits non-zero.
+4. Inside one write transaction, it upserts every chat and message, saves the old text of any edited message to `message_text_history`, and marks rows WhatsApp no longer has with `gone_from_source_at`. Nothing is deleted; triggers abort any `DELETE`. On any error the transaction rolls back.
+5. After the copy commits, it transcribes up to 20 voice notes that have no transcript yet, sharing the cache with `serve`. A transcription failure is logged and never fails the run.
+6. It records counts in `backup_runs` and writes a log line to `backup.log`.
+
+Where state lives on disk
+-------------------------
+
+whatsapp-mcp reads one directory it does not own and writes to one it does.
+
+**WhatsApp's data, read only:** `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/`
+
+| Path | Used for |
+|---|---|
+| `ChatStorage.sqlite` | Chats, messages, saved drafts (opened with `mode=ro`) |
+| `ContactsV2.sqlite` | Phone numbers for contacts WhatsApp identifies by a private ID (opened with `mode=ro`) |
+| `Message/...` | Voice note audio, read by ffmpeg for transcription |
+
+**whatsapp-mcp's own state:** `~/Library/Application Support/whatsapp-mcp/`, created with mode 0700 so only your user can open it. `serve --state-dir` and `backup --state-dir` change it.
+
+| Path | What it is |
+|---|---|
+| `transcripts.sqlite` | Voice note transcript cache, mode 0600. Shared by `serve` and `backup`. |
+| `models/ggml-large-v3-turbo.bin` | The Whisper model (about 1.6 GB). |
+| `draft.lock` | The cross-process draft lock. Holds no data. |
+| `backup.sqlite` | The backup, mode 0600. |
+| `backup.log` | Output of the hourly backup job. |
+| `whatsapp-mcp-backup` | The launcher launchd runs. Its Full Disk Access grant is tied to this exact file. |
+
+**The launchd job:** `~/Library/LaunchAgents/com.swade1987.whatsapp-mcp.backup.plist`.
+
+**Temporary files:** each transcription writes a WAV file to a fresh directory under the system temporary directory and removes it when done.
+
+Logs from `serve` go to stderr, because stdout carries the MCP protocol. Your MCP client decides where stderr ends up.
