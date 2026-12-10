@@ -16,7 +16,7 @@ It needs the native WhatsApp app for Mac (bundle identifier `net.whatsapp.WhatsA
 
 ### A WhatsApp update can break reading
 
-WhatsApp's database layout is undocumented and can change in any update; when a table or column moves, the affected tool fails with an error naming it, and nothing is written.
+WhatsApp's database layout is undocumented and can change in any update; when a table or column moves, the affected tool usually fails with an error naming it, and nothing is written.
 
 ### A WhatsApp update can break drafting
 
@@ -50,7 +50,7 @@ When WhatsApp is the frontmost app and you have used the keyboard or mouse in th
 
 ### Groups scrolled out of the chat list
 
-Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen; scroll to the chat or pin it, then ask again. Tracked in [#38](https://github.com/swade1987/whatsapp-mcp/issues/38).
+Groups, and one-to-one chats whose phone number WhatsApp does not store, can only be opened by pressing their row in the chat list, and WhatsApp exposes only the rows on screen; open or pin the chat, then ask again. Tracked in [#38](https://github.com/swade1987/whatsapp-mcp/issues/38).
 
 ### Drafting into an archived chat leaves the Archived list showing
 
