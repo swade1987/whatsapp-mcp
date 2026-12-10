@@ -67,6 +67,11 @@ expect_fail "checksums.txt missing" "rm checksums.txt" "checksums.txt is missing
 expect_fail "checksums.txt bundle missing" "rm checksums.txt.sigstore.json" "checksums.txt.sigstore.json is missing"
 expect_fail "archive changed" "printf x >> $arm" "does not match checksums.txt"
 expect_fail "SBOM changed" "printf x >> $amd.sbom.json" "does not match checksums.txt"
+# Not re-signed, so the edit must be caught by checksums.txt's signature, before anything trusts its
+# contents; were they read first, this would fail as "not listed" instead.
+expect_fail "checksums.txt edited and not re-signed" \
+  "grep -v ' $amd\$' checksums.txt > c && mv c checksums.txt" \
+  "signature of checksums.txt does not verify"
 expect_fail "archive not in checksums.txt, which was re-signed" \
   "grep -v ' $amd\$' checksums.txt > c && mv c checksums.txt && sign throwaway.key checksums.txt" \
   "$amd is not listed"
