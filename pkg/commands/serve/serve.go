@@ -27,8 +27,11 @@ func Run(ctx context.Context, s *Server, transport mcp.Transport) error {
 }
 
 // Execute opens the real store, transcriber and drafter and serves over stdio.
-// stdout carries the protocol; logs go to stderr.
+// stdout carries the protocol; logs go to stderr. The first Ctrl-C or SIGTERM stops it cleanly; a
+// second one ends it at once, in case stopping hangs.
 func Execute(c *cli.Context) error {
+	ctx, stop := common.SignalContextExitOnSecond(c.Context)
+	defer stop()
 	st, err := store.Open(c.String("container-dir"))
 	if err != nil {
 		return err
@@ -49,7 +52,7 @@ func Execute(c *cli.Context) error {
 	env.LockPath = filepath.Join(state, "draft.lock")
 
 	s := &Server{Store: st, Voice: tr, Drafter: draft.New(st, env)}
-	return Run(c.Context, s, &mcp.StdioTransport{})
+	return Run(ctx, s, &mcp.StdioTransport{})
 }
 
 func init() {

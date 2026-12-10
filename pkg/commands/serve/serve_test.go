@@ -334,7 +334,7 @@ func TestServeStopsCleanlyOnSignal(t *testing.T) {
 
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
-			cmd := exec.CommandContext(context.Background(), bin, "serve",
+			cmd := exec.CommandContext(context.Background(), bin, "serve", //nolint:gosec // the binary this test built
 				"--container-dir", storetest.Build(t), "--state-dir", t.TempDir())
 			cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 			stdin, err := cmd.StdinPipe()

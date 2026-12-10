@@ -90,9 +90,12 @@ func closeLogged(closeFn func() error, what string) {
 	}
 }
 
-// Execute is the CLI action.
+// Execute is the CLI action. The first Ctrl-C or SIGTERM cancels the run; a second one ends the
+// process at once, in case stopping hangs.
 func Execute(c *cli.Context) error {
-	rep, err := Backup(c.Context, Config{
+	ctx, stop := common.SignalContextExitOnSecond(c.Context)
+	defer stop()
+	rep, err := Backup(ctx, Config{
 		ContainerDir:      c.String("container-dir"),
 		StateDir:          c.String("state-dir"),
 		BackupFile:        c.String("backup-file"),

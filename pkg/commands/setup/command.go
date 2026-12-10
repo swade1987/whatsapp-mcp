@@ -20,7 +20,8 @@ import (
 // its partial file, or stops setup once the command in progress finishes. Errors are printed plainly rather than
 // as a log line.
 func Execute(c *cli.Context) error {
-	ctx := c.Context // canceled by the first Ctrl-C; later ones are ignored (common.SignalContext)
+	ctx, stop := common.SignalContext(c.Context) // canceled by the first Ctrl-C; later ones are ignored
+	defer stop()
 	defer announceStop(ctx, c.App.ErrWriter)()
 	home, err := os.UserHomeDir()
 	if err != nil {
