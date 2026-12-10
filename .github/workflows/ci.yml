@@ -2,6 +2,10 @@ name: ci
 
 on:
   pull_request:
+  # Runs on main too, so the README's CI badge shows the state of main rather than "no status".
+  push:
+    branches:
+      - main
 
 permissions:
   contents: read
