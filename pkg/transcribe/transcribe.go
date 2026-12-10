@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"go.uber.org/zap"
@@ -51,6 +53,9 @@ type Config struct {
 	StateDir, Model, FFmpeg, Whisper string
 	MaxPerCall                       int
 }
+
+// waitDelay is how long run waits for a canceled tool's output to close.
+const waitDelay = time.Second
 
 // ModelPath returns where the Whisper model lives inside stateDir.
 func ModelPath(stateDir string) string {
@@ -185,9 +190,15 @@ func (t *Transcriber) transcribe(ctx context.Context, audio string) (string, err
 	return text, nil
 }
 
-// run executes a command, capturing both streams so nothing reaches this process's stdout.
+// run executes a command, capturing both streams so nothing reaches this process's stdout. The command
+// runs in its own process group, and canceling ctx kills that whole group, so nothing it started keeps
+// running. run then waits at most waitDelay for the output to close, in case a descendant escaped the
+// group and still holds it.
 func run(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = waitDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
