@@ -1,0 +1,16 @@
+# Link checking for every Markdown file in the repository, run by .github/workflows/lychee.yml.
+#
+# Relative links between files (README.md -> docs/installation.md) are checked as local files, so a
+# renamed or missing page fails the check. Fragments are checked too, so a link to a heading that
+# was renamed (docs/backup.md#what-is-backed-up) fails as well.
+#
+# There are no exclusions. If one is ever needed, add it to `exclude` below with a comment saying
+# which link it covers and why it cannot be checked.
+
+include_fragments = "anchor-only"
+
+# Retry transient failures from external sites before failing the run.
+max_retries = 3
+retry_wait_time = 5
+
+exclude = []
