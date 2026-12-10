@@ -60,7 +60,7 @@ Documentation
 - If you want to know more about getting help, read the [support guide](SUPPORT.md).
 
 Contributing, security and license
----------------------------------
+----------------------------------
 
 If you want to know more about contributing, read the [contributing guide](CONTRIBUTING.md). Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 
