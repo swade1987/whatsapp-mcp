@@ -153,16 +153,16 @@ func stateDir(t *testing.T) string {
 // startServe starts serve with env added to its environment, completes the MCP handshake and calls
 // read_chat on the fixture chat that has a voice note, so serve transcribes it. It does not wait for
 // the result.
-func startServe(t *testing.T, bin, state string, env ...string) (*exec.Cmd, <-chan struct{}) {
+func startServe(t *testing.T, bin, state string, env ...string) (cmd *exec.Cmd, done <-chan struct{}) {
 	t.Helper()
-	cmd := exec.CommandContext(context.Background(), bin, "serve",
+	cmd = exec.CommandContext(context.Background(), bin, "serve", //nolint:gosec // the binary this test built
 		"--container-dir", storetest.Build(t), "--state-dir", state)
 	cmd.Env = append(append(os.Environ(), "HOME="+t.TempDir()), env...)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
 	require.NoError(t, err)
-	done := start(t, cmd)
+	done = start(t, cmd)
 
 	send := func(msg string) {
 		_, err := io.WriteString(stdin, msg+"\n")
@@ -197,4 +197,64 @@ func TestServeStopsMidToolCall(t *testing.T) {
 			}
 		})
 	}
+}
+
+// holdLock holds an exclusive SQLite lock on the database at path, creating it if needed, until the
+// test ends. whatsapp-mcp opens its databases with a busy timeout and without its signal context, so
+// it waits for the lock: a deliberate hang that lasts past the first signal.
+func holdLock(t *testing.T, path string) {
+	t.Helper()
+	cmd := exec.CommandContext(context.Background(), "sqlite3", path)
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Wait() })
+	_, err = io.WriteString(stdin, "BEGIN EXCLUSIVE;\nSELECT 'locked';\n")
+	require.NoError(t, err)
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "locked\n", line)
+}
+
+// interruptTwice sends SIGINT, checks the command is still running (held up by holdLock), then sends
+// SIGINT again and returns the exit status.
+func interruptTwice(t *testing.T, cmd *exec.Cmd, done <-chan struct{}) int {
+	t.Helper()
+	// Give the command time to install its signal handling and reach the lock; a signal before
+	// that would kill it outright, which fails the test rather than passing it.
+	time.Sleep(time.Second)
+	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
+	select {
+	case <-done:
+		t.Fatalf("%s exited on the first signal, so this test cannot tell the rules apart", cmd.Args[1])
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, cmd.Process.Signal(syscall.SIGINT))
+	return exitWithin(t, cmd, done, 2*time.Second)
+}
+
+func TestBackupExitsOnASecondInterrupt(t *testing.T) {
+	bin := buildBinary(t)
+	state := stateDir(t)
+	holdLock(t, filepath.Join(state, "backup.sqlite"))
+	cmd := exec.CommandContext(context.Background(), bin, "backup",
+		"--container-dir", storetest.Build(t), "--state-dir", state, "--max-transcriptions", "0")
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	done := start(t, cmd)
+
+	require.Equal(t, 130, interruptTwice(t, cmd, done))
+}
+
+func TestServeExitsOnASecondInterrupt(t *testing.T) {
+	bin := buildBinary(t)
+	state := stateDir(t)
+	holdLock(t, filepath.Join(state, "transcripts.sqlite"))
+	cmd := exec.CommandContext(context.Background(), bin, "serve",
+		"--container-dir", storetest.Build(t), "--state-dir", state)
+	cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
+	done := start(t, cmd)
+
+	require.Equal(t, 130, interruptTwice(t, cmd, done))
 }
