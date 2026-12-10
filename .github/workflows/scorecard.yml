@@ -11,6 +11,7 @@ on:
   # Keeps the Maintained check current.
   schedule:
     - cron: "23 5 * * 1"
+  pull_request: # TEMP: verify the workflow parses and skips while private
   push:
     branches:
       - main
