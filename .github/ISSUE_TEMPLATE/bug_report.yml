@@ -1,0 +1,89 @@
+name: Bug report
+description: Something in whatsapp-mcp is not working as documented.
+title: "bug: "
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Issues are public: do not include real message text, contact names, chat names or phone numbers anywhere in this form. Use made-up values instead.
+
+        To report a security vulnerability, do not use this form. Follow the [security policy](https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md) instead.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read [the limitations](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/limitations.md) and the [FAQ](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/faq.md), and this is not already covered there.
+          required: true
+        - label: I searched the existing issues and this has not been reported.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: whatsapp-mcp version
+      description: The output of `whatsapp-mcp --version`.
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac, for example 15.2.
+    validations:
+      required: true
+  - type: input
+    id: whatsapp-version
+    attributes:
+      label: WhatsApp desktop version
+      description: WhatsApp menu > About WhatsApp.
+    validations:
+      required: true
+  - type: dropdown
+    id: mcp-client
+    attributes:
+      label: MCP client
+      options:
+        - Claude Code
+        - Claude Desktop
+        - Cursor
+        - Other (say which in "What happened")
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, including the exact error or refusal message if there was one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you or your assistant did, step by step, starting from a fresh MCP client session if you can.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant log output, for example from your MCP client or `~/Library/Application Support/whatsapp-mcp/backup.log`.
+
+        **Remove message content, contact and chat names, and phone numbers before pasting.** Logs and tool output can contain all of these, and this issue is public.
+      render: text
+    validations:
+      required: false
