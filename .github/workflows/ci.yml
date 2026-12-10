@@ -13,6 +13,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
+      # No harden-runner on this macOS job: its macOS agent installer fails on GitHub's macOS
+      # runners for this repository ("Failed to install macOS agent"), so it would monitor nothing
+      # while running a vendor installer under sudo. Linux jobs keep it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
