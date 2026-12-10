@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a change, starting from the problem you want solved.
+title: "feat: "
+labels:
+  - enhancement
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem before the solution: a clear problem leaves room for a fix you may not have thought of.
+
+        whatsapp-mcp never sends messages, by design, and runs only on macOS for now. The [roadmap](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/roadmap.md) covers what is planned. Issues are public, so do not include real message text, contact names, chat names or phone numbers.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: I have read [the limitations](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/limitations.md) and the [FAQ](https://github.com/swade1987/whatsapp-mcp/blob/main/docs/faq.md), and this is not already covered there.
+          required: true
+        - label: I searched the existing issues and this has not been requested.
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How you would like it to work.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve it, including workarounds you use now.
+    validations:
+      required: false
