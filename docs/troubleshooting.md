@@ -185,6 +185,12 @@ See [The backup fails: Full Disk Access](#the-backup-fails-full-disk-access) abo
 
 **What it means:** WhatsApp's database is not where the backup looked. See [The server does not start: "no such file or directory"](#the-server-does-not-start-no-such-file-or-directory).
 
+### `whatsapp-mcp backup: another backup is running (it holds <path>), so this run did nothing`
+
+**What it means:** a backup of the same file was already running, for example the hourly job while you ran one by hand. Only one runs at a time, and this one stopped without changing anything.
+
+**Fix:** nothing, unless it keeps happening. Let the running backup finish, then run yours again if you still need it. If no backup is running and you still see this, another process holds the lock: `lsof <path>` lists the processes that have the file open.
+
 ### `record backup run: database is locked (5) (SQLITE_BUSY)`
 
 This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `database is locked`, means the same thing.

@@ -87,8 +87,9 @@ WHERE gone_from_source_at IS NULL AND chat_id NOT IN (SELECT id FROM temp.seen_c
 // The sync is one IMMEDIATE transaction: on any error nothing is written but a failed backup_runs row.
 func (b *Backup) Run(ctx context.Context, src Source, tr Transcriber, version string) (Report, error) {
 	var rep Report
-	// A run killed before it finished (a second Ctrl-C, a crash) left its row as running. Close it, so
-	// running only ever means a run in progress.
+	// A run killed before it finished (a second Ctrl-C, a crash) left its row as running. The caller
+	// holds the backup lock (see Lock), so no other run is in progress: close those rows, so running
+	// only ever means the run in progress.
 	if _, err := b.db.ExecContext(ctx, `UPDATE backup_runs SET status = 'failed', finished_at = ?, error = 'interrupted'
 		WHERE status = 'running'`, now()); err != nil {
 		return rep, fmt.Errorf("close interrupted backup runs: %w", err)
@@ -108,7 +109,7 @@ func (b *Backup) Run(ctx context.Context, src Source, tr Transcriber, version st
 		rep.TranscriptsAdded = b.transcribe(ctx, tr)
 	}
 	// The copy is committed: record it even if ctx was canceled (e.g. SIGTERM) during transcription.
-	// error is cleared because a run that started while this one was transcribing marks it interrupted.
+	// error is cleared in case a run that did not hold the backup lock marked this one interrupted.
 	_, err = b.db.ExecContext(context.WithoutCancel(ctx), `UPDATE backup_runs SET status = 'ok', error = NULL, finished_at = ?,
 		chats_in_source = ?, messages_in_source = ?, messages_added = ?, messages_updated = ?, messages_gone = ?,
 		transcripts_added = ?
