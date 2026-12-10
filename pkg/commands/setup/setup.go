@@ -98,18 +98,18 @@ func Run(ctx context.Context, env *Env, opts Options) error {
 
 	r.heading("Transcription model")
 	if err := modelStep(ctx, env, opts, r); err != nil {
-		return err
+		return r.stop(err)
 	}
 	r.heading("MCP clients")
 	if opts.SkipClients {
 		r.linef("Skipped (--skip-clients).")
 	} else {
 		if err := clientsStep(ctx, env, opts.Clients, r); err != nil {
-			return err
+			return r.stop(err)
 		}
 	}
-	if stopped(ctx, r) {
-		return ctx.Err()
+	if ctx.Err() != nil {
+		return r.stop(ctx.Err())
 	}
 	r.heading("Hourly backup")
 	backupStep(env, opts, r)
@@ -147,7 +147,7 @@ func modelStep(ctx context.Context, env *Env, opts Options, r *report) error {
 	path, downloaded, err := pkgsetup.EnsureModel(ctx, opts.StateDir, env.ModelURL, get)
 	switch {
 	case ctx.Err() != nil:
-		r.linef("Stopped. Nothing was left half-downloaded.")
+		r.linef("Nothing was left half-downloaded.")
 		return ctx.Err()
 	case err != nil:
 		r.fail("Model", err)
@@ -159,23 +159,29 @@ func modelStep(ctx context.Context, env *Env, opts Options, r *report) error {
 	return nil
 }
 
-// stopped reports whether ctx was canceled (Ctrl-C), saying so to the user. Setup checks it between
-// steps rather than canceling a step part-way: a client's remove-then-add, or the backup job's
+// stop ends a run interrupted by Ctrl-C. It still lists the steps for what did change, because a
+// rerun reports those changes as unchanged and would never mention them again. Setup checks for Ctrl-C
+// between steps rather than canceling one part-way: a client's remove-then-add, or the backup job's
 // install or rollback, would leave things half-done if cut short.
-func stopped(ctx context.Context, r *report) bool {
-	if ctx.Err() == nil {
-		return false
+func (r *report) stop(err error) error {
+	if steps := r.steps(); len(steps) > 0 {
+		r.heading("What to do next")
+		for i, s := range steps {
+			r.linef("%d. %s", i+1, s)
+		}
 	}
 	r.linef("Stopped.")
-	return true
+	return err
 }
+
+func (r *report) steps() []string { return append(dedupe(r.grants), dedupe(r.restarts)...) }
 
 // clientsStep registers each client in turn. It returns an error only when ctx was canceled.
 func clientsStep(ctx context.Context, env *Env, chosen []string, r *report) error {
 	r.linef("Each client is set to run: %s serve", env.Bin)
 	explicit := len(chosen) > 0
 	for _, id := range allClients {
-		if stopped(ctx, r) {
+		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		c := clients[id]
@@ -357,7 +363,7 @@ func grant(who, item string, perms ...string) string {
 const troubleshooting = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
 
 func nextSteps(r *report) {
-	steps := append(dedupe(r.grants), dedupe(r.restarts)...)
+	steps := r.steps()
 	if len(steps) == 0 && r.failed > 0 {
 		return
 	}

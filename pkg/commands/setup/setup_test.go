@@ -473,3 +473,26 @@ func TestRunFindsClaudeOutsidePath(t *testing.T) {
 		})
 	}
 }
+
+func TestRunStillListsNextStepsWhenCanceled(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel = true
+	f.install("Claude.app")
+	f.install("Cursor.app")
+	ctx, cancel := context.WithCancel(context.Background())
+	run := f.env.Run
+	f.env.Run = func(dir, name string, args ...string) ([]byte, []byte, error) {
+		if len(args) > 1 && args[1] == "add" {
+			cancel() // Ctrl-C while Claude Code is being added; Claude Desktop and Cursor are not reached
+		}
+		return run(dir, name, args...)
+	}
+
+	require.ErrorIs(t, Run(ctx, &f.env, f.opts), context.Canceled)
+	out := f.out.String()
+	require.Contains(t, out, "Claude Code: added")
+	require.Contains(t, out, "new Claude Code session", "a rerun reports unchanged, so this is the only chance to say it")
+	require.NotContains(t, out, "Quit Claude", "Claude Desktop was not reached")
+	require.NotContains(t, out, "Cursor")
+	require.Less(t, strings.Index(out, "new Claude Code session"), strings.LastIndex(out, "Stopped."), "the steps come before Stopped.")
+}
