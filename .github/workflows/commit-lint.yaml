@@ -34,3 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: wagoid/commitlint-github-action@b948419dd99f3fd78a6548d48f94e3df7f6bf3ed # v6.2.1
+        with:
+          # The action looks for commitlint.config.mjs by default and, without it, silently falls
+          # back to plain config-conventional, which would ignore this repository's config.
+          configFile: ./commitlint.config.cjs

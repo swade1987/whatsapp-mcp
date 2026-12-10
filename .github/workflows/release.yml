@@ -4,8 +4,12 @@ name: release
 # request makes release-please tag the commit and create the GitHub release, and the goreleaser job
 # then builds, signs and attests the artifacts and uploads them to that release.
 #
-# Both run in this one workflow because a tag or release created with the built-in GITHUB_TOKEN
-# does not trigger other workflows.
+# release-please acts as a GitHub App (secrets RELEASE_APP_CLIENT_ID and RELEASE_APP_PRIVATE_KEY),
+# not as the built-in GITHUB_TOKEN, because GitHub runs no workflows for pull requests that token
+# opens or updates, so the release pull request would never get its required checks. The App's tag
+# and release do not start a second build: no workflow in this repository triggers on tags or
+# releases, so goreleaser runs only here, in the same run as release-please. That keeps the signing
+# identity release.yml@refs/heads/main that docs/verifying-releases.md tells users to check.
 #
 # On a pull request, release-snapshot builds the release without signing or publishing, so a
 # change that breaks the release configuration fails in review instead of at release time.
@@ -31,12 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      # Create the tag and the GitHub release, and push the release pull request branch.
-      contents: write
-      # Open and update the release pull request.
-      pull-requests: write
-      # Add and change the release pull request's labels.
-      issues: write
+      # release-please writes with the App's token; GITHUB_TOKEN only reads the config below.
+      contents: read
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
@@ -45,9 +45,54 @@ jobs:
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
+      # Fail with a clear message rather than an authentication error deep in the next step.
+      - name: Check the release App's secrets are set
+        env:
+          CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$CLIENT_ID" ] || missing="$missing RELEASE_APP_CLIENT_ID"
+          [ -n "$PRIVATE_KEY" ] || missing="$missing RELEASE_APP_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Repository secret(s) not set:$missing. release-please needs the release GitHub App; see the Releases section of CONTRIBUTING.md."
+            exit 1
+          fi
+      - name: Create a token for the release App
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # This repository only, with only what release-please uses.
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          # Commit to the release branch, and create the tag and the GitHub release.
+          permission-contents: write
+          # Open and update the release pull request.
+          permission-pull-requests: write
+          # Add and change the release pull request's labels.
+          permission-issues: write
+      # The release commit is authored by the App's bot account, so its Signed-off-by line must name
+      # that account. release-please reads the sign-off from release-please-config.json on main.
+      - name: Check the sign-off names the release App
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -eu
+          bot_id=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          want="${APP_SLUG}[bot] <${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com>"
+          got=$(gh api "repos/${GITHUB_REPOSITORY}/contents/release-please-config.json?ref=${GITHUB_SHA}" \
+            -H "Accept: application/vnd.github.raw" | jq -r '.signoff // ""')
+          if [ "$got" != "$want" ]; then
+            echo "::error file=release-please-config.json::signoff is \"$got\"; set it to \"$want\""
+            exit 1
+          fi
       - id: release
         uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         with:
+          token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
