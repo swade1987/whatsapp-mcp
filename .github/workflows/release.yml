@@ -137,6 +137,29 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/checksums.txt
+      # release-please has already created the release, so a failed or partial upload would leave a
+      # release with missing or bad assets. Download what was published and check it the way
+      # docs/verifying-releases.md tells users to, with the same certificate identity and issuer.
+      - name: Verify the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          set -eu
+          dir=$(mktemp -d)
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$dir"
+          .github/scripts/verify-release.sh "$dir" "${TAG#v}" \
+            --certificate-identity https://github.com/swade1987/whatsapp-mcp/.github/workflows/release.yml@refs/heads/main \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      # If any step above failed or the run was cancelled, the release may be published with missing
+      # or bad assets, so hide it as a draft. How to recover (publish it again before re-running this
+      # job) is in CONTRIBUTING.md, under "When a published release fails verification".
+      - name: Turn the release back into a draft
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
 
   release-snapshot:
     name: release-snapshot
@@ -155,6 +178,7 @@ jobs:
           # Same as the release build: no module cache, so a pull request never reads or writes one.
           cache: false
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
@@ -193,3 +217,8 @@ jobs:
             echo "::error::expected 2 binaries (arm64 and amd64), found $found"
             exit 1
           fi
+      # The release job's verification step cannot run here: there is no published release and no
+      # keyless signature. Instead, sign the snapshot with a throwaway key and check that the same
+      # script passes it and fails it once a file is missing or tampered with.
+      - name: Test the release verification
+        run: .github/scripts/test-verify-release.sh dist

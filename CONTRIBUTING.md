@@ -116,3 +116,13 @@ Releases
 Contributors do not cut releases. [release-please](https://github.com/googleapis/release-please) reads the Conventional Commit messages on `main` and keeps a release pull request open with the next version and its changelog. A maintainer merges that pull request to publish a release. This is why the commit type matters: `fix` produces a patch release, `feat` a minor release, and a `!` after the type (or a `BREAKING CHANGE:` footer) a major release.
 
 release-please runs as a GitHub App installed on this repository, not with the workflow's built-in token, because GitHub runs no checks on a pull request that the built-in token opens. The App needs these repository permissions and nothing else: Contents read and write, Pull requests read and write, Issues read and write, and Metadata read. Its client ID and private key are the repository secrets `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY`, and `signoff` in `release-please-config.json` must name the App's bot account. The release workflow stops with an error that says what to fix if a secret or the sign-off is wrong.
+
+### When a published release fails verification
+
+After uploading a release, the `goreleaser` job in [`.github/workflows/release.yml`](.github/workflows/release.yml) downloads it again and checks every file. If that check or any earlier step fails, or the run is cancelled, the job turns the release back into a draft so nobody downloads a broken one. The `::error::` line in the job log says what was wrong. To recover:
+
+1. Publish the release again with `gh release edit <tag> --draft=false`. Do this before re-running: GoReleaser finds the release through GitHub's get-release-by-tag API, which returns only published releases, so a re-run against the draft would create a second release for the same tag. If you do not want the bad assets public while the job runs, delete them first with `gh release delete-asset <tag> <file>`.
+2. Re-run the failed `goreleaser` job. `replace_existing_artifacts` in [`.goreleaser.yml`](.goreleaser.yml) replaces any assets still there, and the job checks the release again.
+3. If it fails again with the same error, re-running will not fix it. Leave the release as a draft, fix the cause on `main`, and ship the fix as the next release.
+
+This relies on immutable releases being off, as they are for this repository. With them on, a published release's assets cannot be replaced and GoReleaser refuses to update an immutable release, so step 2 would fail and only a fix release would work.
