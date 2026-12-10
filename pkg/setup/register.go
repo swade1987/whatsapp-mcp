@@ -75,9 +75,10 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 			e.scope, e.command, e.scope)
 	case e.args != serveArg:
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, so setup left it alone "+
-			"rather than guess how to rebuild them; update it with `claude mcp remove whatsapp -s user` and then "+
-			"`claude %s` (quote any argument that contains a space)",
-			e.command, e.args, manualAdd(bin, e))
+			"rather than guess where one argument ends and the next begins. To update it, run `claude mcp remove whatsapp -s user`, "+
+			"then `%s`, and before running that, append your other arguments to it, quoting any that contain spaces: %s "+
+			"(the command shows your environment values, as claude mcp get does)",
+			e.command, e.args, manualAdd(bin, e.env), strings.TrimPrefix(e.args, serveArg+" "))
 	}
 	if _, errOut, err := run(home, claude, "mcp", "remove", "-s", "user", serverName); err != nil {
 		return Unchanged, commandError("claude mcp remove -s user "+serverName, errOut, err)
@@ -98,10 +99,18 @@ func addArgs(bin string, env []string) []string {
 	return append(args, "--", bin, serveArg)
 }
 
-// manualAdd is the `claude` argument string that re-adds e for bin with e's environment and arguments.
-func manualAdd(bin string, e mcpEntry) string {
-	args := addArgs(bin, e.env)
-	return strings.Join(args[:len(args)-1], " ") + " " + e.args
+// manualAdd is a shell command that adds bin with env (KEY=value entries) in user scope, each value single-quoted.
+func manualAdd(bin string, env []string) string {
+	cmd := "claude mcp add -s user " + serverName
+	for _, kv := range env {
+		cmd += " -e " + shellQuote(kv)
+	}
+	return cmd + " -- " + shellQuote(bin) + " " + serveArg
+}
+
+// shellQuote single-quotes s for a POSIX shell.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // commandError describes a failed command, including what it wrote to stderr.
@@ -149,13 +158,15 @@ func parseMCPGet(out []byte) mcpEntry {
 // RegisterJSONClient points mcpServers.whatsapp at bin in the JSON config at configPath, as used by
 // Claude Desktop and Cursor.
 //
-// Only the entry's command is set. Its other keys (env, for example) are kept, and so are its args
-// if the first is "serve"; otherwise args becomes ["serve"]. Everything else in the file is kept,
+// Only the entry's command is set, and args if it has none. Its other keys (env, for example) are
+// kept, and so are args that start with "serve". An entry with other args, or a url (a remote
+// server), is refused rather than rewritten. Everything else in the file is kept,
 // though a rewritten file has its keys sorted and indented by two spaces, and a key that appears
 // twice in an object keeps only its last value (as JSON parsers read it anyway).
 //
-// Before an existing file is rewritten, it is copied to <file>.bak with the same mode, and that path
-// is returned as backup. The new file is written to a temporary file and renamed into place. A missing
+// Before an existing file is first rewritten, it is copied to <file>.bak with the same mode, and that
+// path is returned as backup. An existing .bak is never replaced, so it keeps the original config.
+// The new file is written to a temporary file and renamed into place. A missing
 // file is created with mode 0600, in a 0700 directory if that is missing too; an empty file counts as
 // {}. A symlink is followed so the file it points to is updated; a symlink to a missing file is left
 // alone. A file that cannot be read as a JSON object (including JSON with comments) is never
@@ -169,7 +180,11 @@ func RegisterJSONClient(configPath, bin string) (outcome Outcome, backup string,
 	if err != nil {
 		return Unchanged, "", err
 	}
-	if !setEntry(entry, bin) {
+	changed, err := setEntry(entry, bin)
+	if err != nil {
+		return Unchanged, "", fmt.Errorf("%s was left unchanged because its mcpServers.whatsapp entry %w", configPath, err)
+	}
+	if !changed {
 		return Unchanged, "", nil
 	}
 	if servers[serverName], err = encode(entry, ""); err != nil {
@@ -182,11 +197,8 @@ func RegisterJSONClient(configPath, bin string) (outcome Outcome, backup string,
 	if err != nil {
 		return Unchanged, "", err
 	}
-	if existing != nil {
-		backup = target + ".bak"
-		if err := writeAtomic(backup, existing, mode); err != nil {
-			return Unchanged, "", fmt.Errorf("back up %s: %w", configPath, err)
-		}
+	if backup, err = backUp(target, existing, mode); err != nil {
+		return Unchanged, "", fmt.Errorf("back up %s: %w", configPath, err)
 	}
 	if err := writeAtomic(target, append(out, '\n'), mode); err != nil {
 		return Unchanged, backup, fmt.Errorf("write %s: %w", configPath, err)
@@ -224,20 +236,29 @@ func decodeConfig(configPath string, existing []byte) (root, servers, entry map[
 	return root, servers, entry, had, nil
 }
 
-// setEntry points entry at bin, keeping args that start with "serve", and reports whether it changed.
-func setEntry(entry map[string]json.RawMessage, bin string) bool {
-	changed := false
+// setEntry points entry at bin and reports whether it changed. args is set to ["serve"] if missing,
+// and kept if it starts with "serve". An entry for a remote server (url) or with other args is an
+// error, since rewriting it would discard what it was set up to do.
+func setEntry(entry map[string]json.RawMessage, bin string) (changed bool, err error) {
+	if _, ok := entry["url"]; ok {
+		return false, errors.New("is set up as a remote server (it has a url), not a command setup can update")
+	}
+	var args []any
+	if raw, ok := entry["args"]; ok && string(raw) != "null" {
+		if json.Unmarshal(raw, &args) != nil || (len(args) > 0 && args[0] != serveArg) {
+			return false, fmt.Errorf("has args %s, which do not start with %q, so setup cannot tell what it runs", raw, serveArg)
+		}
+	}
+	if len(args) == 0 {
+		entry["args"] = json.RawMessage(`["serve"]`)
+		changed = true
+	}
 	var command string
 	if json.Unmarshal(entry["command"], &command) != nil || command != bin {
 		entry["command"], _ = json.Marshal(bin) //nolint:errchkjson // marshaling a string cannot fail
 		changed = true
 	}
-	var args []any
-	if json.Unmarshal(entry["args"], &args) != nil || len(args) == 0 || args[0] != serveArg {
-		entry["args"] = json.RawMessage(`["serve"]`)
-		changed = true
-	}
-	return changed
+	return changed, nil
 }
 
 // readConfig resolves configPath through any symlink and reads it. A missing file reads as nil, with
@@ -266,10 +287,33 @@ func readConfig(configPath string) (target string, data []byte, mode os.FileMode
 	return target, data, info.Mode().Perm(), nil
 }
 
+// backUp copies data, the current contents of target, to target+".bak" with mode, unless that file
+// already exists: the first backup holds the config as it was before setup ever changed it. It
+// returns the backup's path, or "" if nothing was written.
+func backUp(target string, data []byte, mode os.FileMode) (string, error) {
+	if data == nil {
+		return "", nil
+	}
+	backup := target + ".bak"
+	if _, err := os.Lstat(backup); err == nil {
+		return "", nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := writeAtomic(backup, data, mode); err != nil {
+		return "", err
+	}
+	return backup, nil
+}
+
 // decodeObject decodes data, failing unless it is a JSON object.
 func decodeObject(data []byte) (map[string]json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(data, &m); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return nil, fmt.Errorf("found %s", typeErr.Value)
+		}
 		return nil, err
 	}
 	if m == nil {
