@@ -10,8 +10,16 @@ release:
   replace_existing_artifacts: true
 builds:
   - id: whatsapp-mcp
+    # The oldest macOS the binaries run on, matching Go's own minimum. Without it, the cgo build is
+    # stamped with the build machine's macOS version and refuses to start on anything older.
+    # MACOSX_DEPLOYMENT_TARGET sets it for the linker; the -mmacosx-version-min flags set it for the
+    # C code cgo compiles, which would otherwise be built for the newer version. release-snapshot in
+    # .github/workflows/release.yml checks the result, so change both together.
     env:
       - CGO_ENABLED=1
+      - MACOSX_DEPLOYMENT_TARGET=13.0
+      - CGO_CFLAGS=-mmacosx-version-min=13.0
+      - CGO_LDFLAGS=-mmacosx-version-min=13.0
     goos:
       - darwin
     goarch:
@@ -31,8 +39,8 @@ builds:
         goarch: amd64
         env:
           - CC=clang
-          - CGO_CFLAGS=-arch x86_64
-          - CGO_LDFLAGS=-arch x86_64
+          - CGO_CFLAGS=-arch x86_64 -mmacosx-version-min=13.0
+          - CGO_LDFLAGS=-arch x86_64 -mmacosx-version-min=13.0
     mod_timestamp: '{{ .CommitTimestamp }}'
 sboms:
   - artifacts: archive

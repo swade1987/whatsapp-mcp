@@ -115,3 +115,21 @@ jobs:
           distribution: goreleaser
           version: v2.20.6
           args: release --snapshot --clean --skip=sign,publish
+      # The binaries must run on the macOS version .goreleaser.yml targets, not only on the runner's.
+      - name: Check the minimum macOS version
+        run: |
+          set -eu
+          found=0
+          for bin in dist/whatsapp-mcp_darwin_*/whatsapp-mcp; do
+            found=$((found + 1))
+            minos=$(vtool -show-build "$bin" | awk '$1 == "minos" {print $2}')
+            echo "$bin: minimum macOS $minos"
+            if [ "$minos" != "13.0" ]; then
+              echo "::error file=.goreleaser.yml::$bin has minimum macOS $minos, want 13.0 (MACOSX_DEPLOYMENT_TARGET)"
+              exit 1
+            fi
+          done
+          if [ "$found" -ne 2 ]; then
+            echo "::error::expected 2 binaries (arm64 and amd64), found $found"
+            exit 1
+          fi
