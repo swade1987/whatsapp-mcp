@@ -60,6 +60,8 @@ func InstallBackupAgent(
 	defer func() {
 		if err != nil && installed {
 			// A launcher that never ran has no grant to lose; removing it keeps the next run's signal.
+			// launchd may have loaded the job even though bootstrap reported a failure, so unload it first.
+			_ = launchctl("bootout", agentTarget())
 			_ = os.Remove(path)
 			_ = os.Remove(plistPath)
 			installed = false
@@ -81,19 +83,18 @@ func InstallBackupAgent(
 			return "", installed, fmt.Errorf("%w; the launcher and job file were removed so nothing is half-installed, run setup again", err)
 		}
 		return "", installed, fmt.Errorf("%w; the job is installed and will start at your next login, or load it now with "+
-			"`launchctl bootstrap gui/%d %s`", err, os.Getuid(), quoteForShell(plistPath))
+			"`launchctl bootstrap %s %s`", err, guiDomain(), shellQuote(plistPath))
 	}
 	return path, installed, nil
 }
 
 // load reloads the job at plistPath, retrying bootstrap once after bootstrapRetryDelay.
 func load(launchctl func(args ...string) error, plistPath string) error {
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = launchctl("bootout", domain+"/"+BackupAgentLabel) // fails when the job is not loaded, which is fine
-	err := launchctl("bootstrap", domain, plistPath)
+	_ = launchctl("bootout", agentTarget()) // fails when the job is not loaded, which is fine
+	err := launchctl("bootstrap", guiDomain(), plistPath)
 	if err != nil {
 		time.Sleep(bootstrapRetryDelay)
-		err = launchctl("bootstrap", domain, plistPath)
+		err = launchctl("bootstrap", guiDomain(), plistPath)
 	}
 	if err != nil {
 		return fmt.Errorf("launchctl bootstrap %s failed twice: %w", plistPath, err)
@@ -101,10 +102,11 @@ func load(launchctl func(args ...string) error, plistPath string) error {
 	return nil
 }
 
-// quoteForShell single-quotes s for a POSIX shell.
-func quoteForShell(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
+// guiDomain is the launchd domain of the current user's login session.
+func guiDomain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }
+
+// agentTarget is the backup job's service target in guiDomain, as bootout takes it.
+func agentTarget() string { return guiDomain() + "/" + BackupAgentLabel }
 
 // copyLauncher copies src to dst (mode 0700) through a temporary file in dst's directory.
 func copyLauncher(src, dst string) error {

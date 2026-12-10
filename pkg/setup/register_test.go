@@ -142,7 +142,8 @@ func TestRegisterClaudeCodeRefusesStaleCommandWithExtraArgs(t *testing.T) {
 	require.ErrorContains(t, err, `claude mcp add -s user whatsapp -e 'LOGLEVEL=debug' -e 'NOTE=it'\''s here' -- '`+bin+`' serve`)
 	_, appended, found := strings.Cut(err.Error(), "quoting any that contain spaces: ")
 	require.True(t, found, err.Error())
-	require.True(t, strings.HasPrefix(appended, "--state-dir /Users/someone/my state ("), "only the arguments after serve are to be appended: %s", appended)
+	require.True(t, strings.HasPrefix(appended, "--state-dir /Users/someone/my state ("),
+		"only the arguments after serve are to be appended: %s", appended)
 	require.ErrorContains(t, err, "environment values")
 	require.Equal(t, []string{getLine}, r.calls, "arguments cannot be rebuilt exactly from get's output, so nothing is changed")
 }

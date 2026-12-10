@@ -206,7 +206,10 @@ func RegisterJSONClient(configPath, bin string) (outcome Outcome, backup string,
 	if backup, err = backUp(target, existing, mode); err != nil {
 		return Unchanged, "", fmt.Errorf("back up %s: %w", configPath, err)
 	}
-	if err := writeAtomic(target, append(out, '\n'), mode); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return Unchanged, backup, fmt.Errorf("create %s: %w", filepath.Dir(target), err)
+	}
+	if err := replaceFile(target, bytes.NewReader(append(out, '\n')), mode); err != nil {
 		return Unchanged, backup, fmt.Errorf("write %s: %w", configPath, err)
 	}
 	if had {
@@ -309,7 +312,7 @@ func backUp(target string, data []byte, mode os.FileMode) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
-	if err := writeAtomic(backup, data, mode); err != nil {
+	if err := replaceFile(backup, bytes.NewReader(data), mode); err != nil {
 		return "", err
 	}
 	return backup, nil
@@ -341,36 +344,4 @@ func encode(v any, indent string) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
-}
-
-// writeAtomic replaces path with data via a temporary file in the same directory, so a crash part-way
-// through never leaves a truncated config.
-func writeAtomic(path string, data []byte, mode os.FileMode) (err error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
