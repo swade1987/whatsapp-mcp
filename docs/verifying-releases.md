@@ -16,6 +16,8 @@ Each release is built by the `goreleaser` job in [`.github/workflows/release.yml
 
 Signing is keyless: the workflow signs with a short-lived certificate tied to its GitHub identity, so there is no long-lived private key to steal.
 
+After uploading a release, the workflow downloads it again and runs the checksum and cosign checks below on every archive ([`.github/scripts/verify-release.sh`](../.github/scripts/verify-release.sh)). If a file is missing or does not verify, the release run fails.
+
 Download the files
 ------------------
 
