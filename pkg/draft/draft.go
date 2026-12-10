@@ -16,9 +16,10 @@
 //  4. Take the cross-process draft lock; repeat checks 2 and 3 under it.
 //  5. Navigate, unless the chat is already open: by link for a chat with a
 //     phone number, otherwise by pressing its row (after the Archived entry,
-//     for an archived chat, and after scrolling the list to bring the row on
-//     screen, then scrolling it back). Either way, refuse first if the chat
-//     has a saved draft or one that cannot be read.
+//     for an archived chat, then going back to the main chat list; and after
+//     scrolling the list to bring the row on screen, then scrolling it back).
+//     Either way, refuse first if the chat has a saved draft or one that
+//     cannot be read.
 //  6. Wait for the title to match; on timeout, stop without touching the box.
 //  7. Refuse if the message box is not empty, or stops being empty within
 //     the settle window (a saved draft restored a moment after opening).
@@ -53,6 +54,7 @@ type UI interface {
 	PressChatRow(string) error
 	PressArchived() error
 	ScrollRowIntoView(string) error
+	PressArchivedBack() error
 }
 
 // Env holds everything drafting touches outside the store, so tests can inject fakes.
@@ -358,6 +360,11 @@ func (d *Drafter) openByRow(ctx context.Context, ui UI, chat *store.Chat) error 
 			}
 			return uiError("open the archived chats", err)
 		}
+		// Go back to the main chat list once the row is pressed, or
+		// straight away if it is not found. Best effort: the title and
+		// message box checks that follow the press cover anything it
+		// changes, and a failure only leaves the Archived list showing.
+		defer func() { _ = ui.PressArchivedBack() }()
 		row, err = d.pollRow(ctx, ui, chat.Name)
 		if err != nil {
 			return err

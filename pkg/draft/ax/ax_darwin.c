@@ -220,11 +220,12 @@ int wa_first_window(AXUIElementRef app, AXUIElementRef *out) {
 
 // Sets *skip to whether the search must not descend into el. The message
 // list is huge and never holds a target; buttons hold only their own labels;
-// the chat list is reached through its own identifier, never by walking
-// through it. Returns a fatal AXError, or kAXErrorSuccess.
+// the chat lists are reached through their own identifiers, never by walking
+// through them. Returns a fatal AXError, or kAXErrorSuccess.
 static AXError prune(AXUIElementRef el, CFStringRef identifier, bool *skip) {
 	if (identifier != NULL &&
-	    (CFEqual(identifier, CFSTR("ChatMessagesTableView")) || CFEqual(identifier, CFSTR("ChatListView_TableView")))) {
+	    (CFEqual(identifier, CFSTR("ChatMessagesTableView")) || CFEqual(identifier, CFSTR("ChatListView_TableView")) ||
+	     CFEqual(identifier, CFSTR("WAArchivedChatsViewController")))) {
 		*skip = true;
 		return kAXErrorSuccess;
 	}
@@ -592,5 +593,98 @@ int wa_press_archived(AXUIElementRef list) {
 	}
 	rc = AXUIElementPerformAction(target, kAXPressAction);
 	CFRelease(target);
+	return rc;
+}
+
+// Sets *out (owned) to the Back button of the navigation bar el, if el has
+// one with the identifier BackButton that offers AXPress beside a heading
+// labelled "Archived"; otherwise leaves *out NULL. Returns a fatal AXError, or
+// kAXErrorSuccess.
+static AXError archived_back_in_bar(AXUIElementRef el, AXUIElementRef *out) {
+	*out = NULL;
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : kAXErrorSuccess;
+	}
+	bool heading = false;
+	AXUIElementRef back = NULL;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && err == kAXErrorSuccess; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		bool is_heading = false;
+		bool labelled = false;
+		bool is_back = false;
+		bool pressable = false;
+		if ((err = attr_equals(k, kAXRoleAttribute, CFSTR("AXHeading"), &is_heading)) != kAXErrorSuccess ||
+		    (is_heading && (err = labelled_archived(k, &labelled)) != kAXErrorSuccess) ||
+		    (err = attr_equals(k, CFSTR("AXIdentifier"), CFSTR("BackButton"), &is_back)) != kAXErrorSuccess ||
+		    (is_back && (err = has_press(k, &pressable)) != kAXErrorSuccess)) {
+			break;
+		}
+		heading = heading || (is_heading && labelled);
+		if (is_back && pressable && back == NULL) {
+			back = k;
+		}
+	}
+	if (err == kAXErrorSuccess && heading && back != NULL) {
+		CFRetain(back);
+		*out = back;
+	}
+	CFRelease(kids);
+	return err;
+}
+
+// Depth-first search for the archived chats' Back button: one inside a
+// navigation bar (identifier WDSNavigationBar) as archived_back_in_bar
+// describes. The message list and the chat lists are not searched. Returns
+// WA_OK with *out set (owned), WA_NOT_FOUND, or the fatal AXError that ended
+// it.
+static int find_archived_back(AXUIElementRef el, int depth, AXUIElementRef *out) {
+	if (depth > kMaxDepth) {
+		return WA_NOT_FOUND;
+	}
+	CFArrayRef kids = NULL;
+	AXError err = copy_children(el, &kids);
+	if (err != kAXErrorSuccess) {
+		return is_fatal(err) ? err : WA_NOT_FOUND;
+	}
+	int rc = WA_NOT_FOUND;
+	CFIndex n = CFArrayGetCount(kids);
+	for (CFIndex i = 0; i < n && rc == WA_NOT_FOUND; i++) {
+		AXUIElementRef k = (AXUIElementRef)CFArrayGetValueAtIndex(kids, i);
+		CFStringRef id = NULL;
+		bool skip = false;
+		if ((err = copy_string_attr(k, CFSTR("AXIdentifier"), &id)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (id != NULL && CFEqual(id, CFSTR("WDSNavigationBar"))) {
+			AXUIElementRef back = NULL;
+			if ((err = archived_back_in_bar(k, &back)) != kAXErrorSuccess) {
+				rc = err;
+			} else if (back != NULL) {
+				*out = back;
+				rc = WA_OK;
+			}
+		} else if ((err = prune(k, id, &skip)) != kAXErrorSuccess) {
+			rc = err;
+		} else if (!skip) {
+			rc = find_archived_back(k, depth + 1, out);
+		}
+		if (id != NULL) {
+			CFRelease(id);
+		}
+	}
+	CFRelease(kids);
+	return rc;
+}
+
+int wa_press_archived_back(AXUIElementRef window) {
+	AXUIElementRef back = NULL;
+	int rc = find_archived_back(window, 0, &back);
+	if (rc != WA_OK) {
+		return rc;
+	}
+	rc = AXUIElementPerformAction(back, kAXPressAction);
+	CFRelease(back);
 	return rc;
 }

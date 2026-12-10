@@ -35,5 +35,6 @@ void wa_free_strings(char **strs, long count);
 int wa_press_row(AXUIElementRef list, const char *description);
 int wa_scroll_row(AXUIElementRef list, const char *description);
 int wa_press_archived(AXUIElementRef list);
+int wa_press_archived_back(AXUIElementRef window);
 
 #endif

@@ -38,6 +38,9 @@ const (
 	idHeader   = "NavigationBar_HeaderViewButton"
 	idComposer = "ChatBar_ComposerTextView"
 	idChatList = "ChatListView_TableView"
+	// idArchivedList is the list of archived chats, shown in place of the
+	// chat list after the Archived entry is pressed (measured).
+	idArchivedList = "WAArchivedChatsViewController"
 )
 
 // messagingTimeout bounds each Accessibility call, in seconds. OpenApp sets it
@@ -219,11 +222,21 @@ func (a *App) SetComposerValue(text string) error {
 	return toError(C.wa_set_value(el, cs, C.long(len(text))))
 }
 
-// VisibleChatRows returns the AXDescription of each chat row the chat list
-// currently exposes (only on-screen rows), as-is, in list order. The archive
-// cell is not a chat and is left out.
-func (a *App) VisibleChatRows() ([]string, error) {
+// chatList returns an owned reference to the list of chats showing: the main
+// chat list, or the archived chats when they are showing instead.
+func (a *App) chatList() (C.AXUIElementRef, error) {
 	list, err := a.find(idChatList)
+	if errors.Is(err, ErrNotFound) {
+		return a.find(idArchivedList)
+	}
+	return list, err
+}
+
+// VisibleChatRows returns the AXDescription of each chat row the list of chats
+// showing (see chatList) currently exposes (only on-screen rows), as-is, in
+// list order. The archive cell is not a chat and is left out.
+func (a *App) VisibleChatRows() ([]string, error) {
+	list, err := a.chatList()
 	if err != nil {
 		return nil, err
 	}
@@ -242,10 +255,11 @@ func (a *App) VisibleChatRows() ([]string, error) {
 }
 
 // PressChatRow presses the visible chat row whose AXDescription equals name
-// exactly (pass a value returned by VisibleChatRows). It returns ErrNotFound
-// if no visible row matches and ErrAmbiguous if more than one does.
+// exactly (pass a value returned by VisibleChatRows), in the list of chats
+// showing. It returns ErrNotFound if no visible row matches and ErrAmbiguous
+// if more than one does.
 func (a *App) PressChatRow(name string) error {
-	list, err := a.find(idChatList)
+	list, err := a.chatList()
 	if err != nil {
 		return err
 	}
@@ -297,6 +311,26 @@ func (a *App) PressArchived() error {
 	if err := toError(C.wa_press_archived(list)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("%w: archived entry", ErrNotFound)
+		}
+		return err
+	}
+	return nil
+}
+
+// PressArchivedBack presses the Back button of the archived chats, returning
+// to the main chat list. It presses a button only if it has the identifier
+// BackButton, offers AXPress, and sits in a navigation bar whose heading is
+// "Archived", so no other Back button is pressed. It returns ErrNotFound if
+// there is no such button (for example, the archived chats are not showing).
+func (a *App) PressArchivedBack() error {
+	w, err := a.window()
+	if err != nil {
+		return err
+	}
+	defer C.wa_release(w)
+	if err := toError(C.wa_press_archived_back(w)); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%w: archived back button", ErrNotFound)
 		}
 		return err
 	}

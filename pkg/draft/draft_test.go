@@ -105,6 +105,7 @@ type fakeApp struct {
 	scrollLimit int
 	scrolls     int
 	fatal       func(format string, args ...any)
+	backTitle    string // the chat the Archived list's Back button switches to, if any
 }
 
 func (a *fakeApp) record(ui int, op, arg string) error {
@@ -303,6 +304,24 @@ func (u *fakeUI) PressChatRow(name string) error {
 		title = t
 	}
 	u.app.navigate(title)
+	return nil
+}
+
+// PressArchivedBack models the Archived list's Back button: it returns to the
+// main chat list, and backTitle, when set, models it also switching chats.
+func (u *fakeUI) PressArchivedBack() error {
+	u.app.mu.Lock()
+	defer u.app.mu.Unlock()
+	if err := u.app.record(u.id, "PressArchivedBack", ""); err != nil {
+		return err
+	}
+	if !u.app.archived {
+		return fmt.Errorf("%w: archived back button", ax.ErrNotFound)
+	}
+	u.app.archived = false
+	if u.app.backTitle != "" {
+		u.app.title = u.app.backTitle
+	}
 	return nil
 }
 
@@ -1199,4 +1218,78 @@ func TestScrollBackIsBoundedOnAListThatNeverSettles(t *testing.T) {
 	}
 	require.Positive(t, down)
 	assert.Equal(t, 2*down, back, "scroll back stops at twice the search's scrolls")
+}
+
+// TestArchivedChatReturnsToTheChatList: after opening the Archived list to reach a chat, drafting
+// goes back to the main chat list. It does so straight after pressing the chat's row, before the
+// title and message box checks, so those checks cover anything going back changes.
+func TestArchivedChatReturnsToTheChatList(t *testing.T) {
+	h := newHarness(t)
+	out, err := h.draft(idOldGroup, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	assert.False(t, h.app.archived, "the main chat list is showing again")
+	ops := h.app.ops()
+	ir, ib, is := indexOf(ops, "PressChatRow"), indexOf(ops, "PressArchivedBack"), indexOf(ops, "SetComposerValue")
+	require.GreaterOrEqual(t, ib, 0, "Back was not pressed: %v", ops)
+	assert.Less(t, ir, ib, "Back after the row: %v", ops)
+	assert.Less(t, ib, is, "Back before the draft is placed: %v", ops)
+	assert.Less(t, lastIndexOf(ops, "PressArchivedBack"), lastIndexOf(ops, "ChatTitle"), "the title is checked after Back: %v", ops)
+}
+
+// TestArchivedChatNotFoundStillReturns: when the chat's row is not in the Archived list either,
+// drafting refuses and still goes back to the main chat list.
+func TestArchivedChatNotFoundStillReturns(t *testing.T) {
+	h := newHarness(t)
+	h.app.archRows = []string{"Someone Else"}
+	_, err := h.draft(idOldGroup, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not visible")
+	assert.False(t, h.app.archived, "the main chat list is showing again")
+	assert.False(t, h.app.called("PressChatRow"))
+}
+
+// TestArchivedListLeftAsTheUserHadIt: drafting goes back only from an Archived list it opened
+// itself. If the user already had it open, it is left open.
+func TestArchivedListLeftAsTheUserHadIt(t *testing.T) {
+	h := newHarness(t)
+	h.app.archived = true
+	out, err := h.draft(idOldGroup, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	assert.True(t, h.app.archived)
+	assert.False(t, h.app.called("PressArchived"))
+	assert.False(t, h.app.called("PressArchivedBack"))
+}
+
+// TestNoBackForChatsNotReachedThroughArchived: chats opened by link or from the main list never
+// press Back.
+func TestNoBackForChatsNotReachedThroughArchived(t *testing.T) {
+	for _, id := range []int64{idAlice, idTeam} {
+		h := newHarness(t)
+		_, err := h.draft(id, "x")
+		require.NoError(t, err)
+		assert.False(t, h.app.called("PressArchivedBack"), "chat %d", id)
+	}
+}
+
+// TestBackFailureDoesNotStopTheDraft: going back is best effort; if Back cannot be pressed the
+// draft is still placed and verified, with the Archived list left showing.
+func TestBackFailureDoesNotStopTheDraft(t *testing.T) {
+	h := newHarness(t)
+	h.app.errs["PressArchivedBack"] = fmt.Errorf("%w: archived back button", ax.ErrNotFound)
+	out, err := h.draft(idOldGroup, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+}
+
+// TestBackThatSwitchesChatsIsCaught: if going back also switched the open chat, the title check
+// that follows refuses, and the message box is never touched.
+func TestBackThatSwitchesChatsIsCaught(t *testing.T) {
+	h := newHarness(t)
+	h.app.backTitle = nameSomebody
+	_, err := h.draft(idOldGroup, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "did not open")
+	assert.False(t, h.app.called("SetComposerValue"))
 }
