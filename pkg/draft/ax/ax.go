@@ -3,8 +3,9 @@
 // Package ax reads and drives the WhatsApp desktop app through the native
 // macOS Accessibility API (cgo). It is the low-level layer under the drafting
 // procedure: it finds elements by AXIdentifier, reads and sets attributes, and
-// presses elements. The only action it ever performs is AXPress; it never
-// synthesizes input and never brings an app forward. Safety checks (which chat
+// presses elements. The only actions it ever performs are AXPress and, on a
+// chat-list row, AXScrollToVisible; it never synthesizes input and never
+// brings an app forward. Safety checks (which chat
 // is open, whether the message box is empty) belong to the caller.
 //
 // Every function is safe to call from any goroutine: the Accessibility
@@ -252,6 +253,30 @@ func (a *App) PressChatRow(name string) error {
 	cs := C.CString(name)
 	defer C.free(unsafe.Pointer(cs))
 	if err := toError(C.wa_press_row(list, cs)); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%w: chat row %q", ErrNotFound, name)
+		}
+		return err
+	}
+	return nil
+}
+
+// ScrollRowIntoView asks WhatsApp to scroll the visible chat row whose
+// AXDescription equals name exactly fully into view (AXScrollToVisible). It
+// opens nothing. Asked of a row partly cut off at an edge of the list, it is
+// expected to move the list on by about one row (unmeasured), which brings
+// the next row into view.
+// It returns ErrNotFound if no visible row matches; if more than one does, the
+// first is used.
+func (a *App) ScrollRowIntoView(name string) error {
+	list, err := a.find(idChatList)
+	if err != nil {
+		return err
+	}
+	defer C.wa_release(list)
+	cs := C.CString(name)
+	defer C.free(unsafe.Pointer(cs))
+	if err := toError(C.wa_scroll_row(list, cs)); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("%w: chat row %q", ErrNotFound, name)
 		}

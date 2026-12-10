@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,8 @@ const (
 	nameTwin     = "Twin"
 	nameTeam     = "Team"
 	nameSomebody = "Somebody"
+	nameOldGroup = "Old Group"
+	nameHidden   = "Hidden Group"
 )
 
 // otherApp is the bundle id of an app that is not WhatsApp.
@@ -79,6 +82,13 @@ type fakeApp struct {
 	restore      map[string]string
 	restoreReads int
 	restoreSeen  map[string]int
+	// shown is how many rows of a list are on screen (0: all of them), and
+	// mainOff and archOff how far each list is scrolled, in rows.
+	shown            int
+	mainOff, archOff int
+	scrollStuck      bool             // scrolling has no effect
+	onScroll         func(a *fakeApp) // runs after each scroll
+	maxOff           int              // the furthest either list was scrolled
 }
 
 func (a *fakeApp) record(ui int, op, arg string) error {
@@ -190,11 +200,51 @@ func (u *fakeUI) SetComposerValue(s string) error {
 	return nil
 }
 
-func (u *fakeUI) rows() []string {
+// list returns the list showing and a pointer to its scroll offset.
+func (u *fakeUI) list() (rows []string, off *int) {
 	if u.app.archived {
-		return u.app.archRows
+		return u.app.archRows, &u.app.archOff
 	}
-	return u.app.mainRows
+	return u.app.mainRows, &u.app.mainOff
+}
+
+// rows returns the rows on screen: the only ones WhatsApp exposes.
+func (u *fakeUI) rows() []string {
+	all, off := u.list()
+	if u.app.shown == 0 {
+		return all
+	}
+	end := min(*off+u.app.shown, len(all))
+	return all[*off:end]
+}
+
+// ScrollRowIntoView models WhatsApp scrolling a partly hidden edge row fully
+// into view: the last row on screen moves the list down one row, the first
+// moves it up one. Only a row on screen can be scrolled to.
+func (u *fakeUI) ScrollRowIntoView(name string) error {
+	u.app.mu.Lock()
+	defer u.app.mu.Unlock()
+	if err := u.app.record(u.id, "ScrollRowIntoView", name); err != nil {
+		return err
+	}
+	rows := u.rows()
+	i := slices.Index(rows, name)
+	if i < 0 {
+		return fmt.Errorf("%w: chat row %q", ax.ErrNotFound, name)
+	}
+	all, off := u.list()
+	switch {
+	case u.app.scrollStuck:
+	case i == len(rows)-1 && *off+len(rows) < len(all):
+		*off++
+	case i == 0 && *off > 0:
+		*off--
+	}
+	u.app.maxOff = max(u.app.maxOff, *off)
+	if u.app.onScroll != nil {
+		u.app.onScroll(u.app)
+	}
+	return nil
 }
 
 func (u *fakeUI) VisibleChatRows() ([]string, error) {
@@ -299,7 +349,7 @@ func newHarness(t *testing.T) *harness {
 		title:       nameSomebody,
 		composers:   map[string]string{},
 		mainRows:    []string{nameSomebody, nameAlice, nameTeam, nameDave, nameTwin, nameTwin, lrm + "Zoë 🎉 \"Q\"" + lrm},
-		archRows:    []string{"Old Group"},
+		archRows:    []string{nameOldGroup},
 		rowTitle:    map[string]string{},
 		linkTitle:   map[string]string{"447700900001": nameAlice, "447700900004": nameDave, "447700900006": "Unreadable"},
 		errs:        map[string]error{},
@@ -310,9 +360,9 @@ func newHarness(t *testing.T) *harness {
 		chats: map[int64]store.Chat{
 			idAlice:     {ID: idAlice, Name: nameAlice, Type: store.TypeDirect},
 			idTeam:      {ID: idTeam, Name: nameTeam, Type: store.TypeGroup},
-			idOldGroup:  {ID: idOldGroup, Name: "Old Group", Type: store.TypeGroup, Archived: true},
+			idOldGroup:  {ID: idOldGroup, Name: nameOldGroup, Type: store.TypeGroup, Archived: true},
 			idDave:      {ID: idDave, Name: nameDave, Type: store.TypeDirect},
-			idHidden:    {ID: idHidden, Name: "Hidden Group", Type: store.TypeGroup},
+			idHidden:    {ID: idHidden, Name: nameHidden, Type: store.TypeGroup},
 			idUnreadble: {ID: idUnreadble, Name: "Unreadable", Type: store.TypeDirect},
 			idTwinA:     {ID: idTwinA, Name: nameTwin, Type: store.TypeGroup},
 			idTwinB:     {ID: idTwinB, Name: nameTwin, Type: store.TypeGroup},
@@ -907,4 +957,197 @@ func TestGuardsRecheckedUnderTheLock(t *testing.T) {
 		assert.False(t, h.navigated())
 		assert.False(t, h.app.called("SetComposerValue"))
 	})
+}
+
+// longList returns n filler chat names followed by extra.
+func longList(n int, extra ...string) []string {
+	var rows []string
+	for i := range n {
+		rows = append(rows, fmt.Sprintf("Filler %d", i))
+	}
+	return append(rows, extra...)
+}
+
+// pressed returns the argument of every PressChatRow call.
+func (a *fakeApp) pressed() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, c := range a.log {
+		if c.op == "PressChatRow" {
+			out = append(out, c.arg)
+		}
+	}
+	return out
+}
+
+// TestScrollsToGroupBelowTheVisibleRows: a group whose row is scrolled out of view is brought
+// into view by scrolling the chat list, its row alone is pressed, and the list is scrolled back.
+func TestScrollsToGroupBelowTheVisibleRows(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden, "Filler after")
+	h.app.shown = 8
+	out, err := h.draft(idHidden, "hello group")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	assert.Equal(t, "hello group", h.app.composers[nameHidden])
+	assert.Equal(t, []string{nameHidden}, h.app.pressed(), "only the chat's row is pressed")
+	assert.True(t, h.app.called("ScrollRowIntoView"))
+	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back to where it was")
+}
+
+// TestScrollBackReturnsToAnEarlierPosition: the list was not at its top, so scrolling back stops
+// where the user left it, not at the top.
+func TestScrollBackReturnsToAnEarlierPosition(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden)
+	h.app.shown = 8
+	h.app.mainOff = 5
+	_, err := h.draft(idHidden, "x")
+	require.NoError(t, err)
+	assert.Equal(t, 5, h.app.mainOff)
+}
+
+// TestScrollToMissingChatStopsAtTheEnd: a chat that is not in the list at all is looked for
+// down to the end of the list, then refused as not visible, with the list scrolled back.
+func TestScrollToMissingChatStopsAtTheEnd(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30)
+	h.app.shown = 8
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not visible in WhatsApp's chat list")
+	assert.Empty(t, h.app.pressed(), "nothing is pressed")
+	assert.Equal(t, 30-8, h.app.maxOff, "the list is searched to its end")
+	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back")
+	assert.False(t, h.app.called("SetComposerValue"))
+}
+
+// TestScrollThatDoesNothingRefuses: if WhatsApp ignores the scroll, drafting refuses as before
+// after one try rather than looping.
+func TestScrollThatDoesNothingRefuses(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden)
+	h.app.shown = 8
+	h.app.scrollStuck = true
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not visible in WhatsApp's chat list")
+	assert.Empty(t, h.app.pressed())
+	n := 0
+	for _, o := range h.app.ops() {
+		if o == "ScrollRowIntoView" {
+			n++
+		}
+	}
+	assert.Equal(t, 1, n, "a list that does not move is not scrolled again")
+}
+
+// TestScrollStopsAtTheStepLimit: a list that keeps changing without ever showing the chat (new
+// chats arriving, say) is not scrolled forever.
+func TestScrollStopsAtTheStepLimit(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(maxScrollSteps * 3)
+	h.app.shown = 8
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not visible in WhatsApp's chat list")
+	assert.Equal(t, maxScrollSteps, h.app.maxOff, "scrolled down exactly the step limit")
+	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back")
+}
+
+// TestScrollStopsWhenTheUserComesToWhatsApp: if the user brings WhatsApp forward and uses it
+// mid-scroll, drafting stops at once, presses nothing, and does not scroll under them.
+func TestScrollStopsWhenTheUserComesToWhatsApp(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden)
+	h.app.shown = 8
+	h.idle = 5
+	h.app.onScroll = func(a *fakeApp) {
+		if a.mainOff == 3 {
+			h.front = ax.BundleID
+		}
+	}
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "WhatsApp is the frontmost app")
+	assert.Empty(t, h.app.pressed())
+	assert.Equal(t, 3, h.app.mainOff, "no scrolling once the user is in WhatsApp")
+	assert.False(t, h.app.called("SetComposerValue"))
+}
+
+// TestScrollRefusesTwoRowsWithTheName: rows found by scrolling get the same uniqueness check
+// as rows already on screen.
+func TestScrollRefusesTwoRowsWithTheName(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(20, nameHidden, nameHidden)
+	h.app.shown = 8
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "more than one")
+	assert.Empty(t, h.app.pressed())
+	assert.Equal(t, 0, h.app.mainOff, "the chat list is scrolled back")
+}
+
+// TestScrollsTheArchivedList: an archived group scrolled out of the Archived list is reached by
+// opening Archived, then scrolling that list.
+func TestScrollsTheArchivedList(t *testing.T) {
+	h := newHarness(t)
+	h.app.archRows = longList(25, nameOldGroup)
+	h.app.shown = 8
+	out, err := h.draft(idOldGroup, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	assert.Equal(t, []string{nameOldGroup}, h.app.pressed())
+	ops := h.app.ops()
+	assert.Less(t, indexOf(ops, "PressArchived"), indexOf(ops, "ScrollRowIntoView"), "Archived is opened before scrolling: %v", ops)
+	assert.Equal(t, 0, h.app.archOff, "the archived list is scrolled back")
+	assert.Equal(t, 0, h.app.mainOff, "the main list is not scrolled")
+}
+
+// TestScrollErrorStops: a failed scroll ends the search with an error that says what failed, and
+// nothing is pressed.
+func TestScrollErrorStops(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden)
+	h.app.shown = 8
+	n := 0
+	h.app.onScroll = func(a *fakeApp) {
+		n++
+		if n == 3 {
+			a.errs["ScrollRowIntoView"] = ax.AXError(-25204)
+		}
+	}
+	_, err := h.draft(idHidden, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "scroll the chat list")
+	assert.Empty(t, h.app.pressed())
+	assert.False(t, h.app.called("SetComposerValue"))
+}
+
+// TestVisibleRowIsNotScrolledTo: a row already on screen is pressed without any scrolling.
+func TestVisibleRowIsNotScrolledTo(t *testing.T) {
+	h := newHarness(t)
+	h.app.shown = 4
+	_, err := h.draft(idTeam, "x")
+	require.NoError(t, err)
+	assert.False(t, h.app.called("ScrollRowIntoView"))
+}
+
+// TestScrollBackStopsWhenTheUserComesToWhatsApp: scrolling back is not done under a user who has
+// come to WhatsApp after the chat's row was pressed.
+func TestScrollBackStopsWhenTheUserComesToWhatsApp(t *testing.T) {
+	h := newHarness(t)
+	h.app.mainRows = longList(30, nameHidden, "Filler after")
+	h.app.shown = 8
+	h.idle = 5
+	h.app.onScroll = func(a *fakeApp) {
+		if slices.ContainsFunc(a.log, func(c call) bool { return c.op == "PressChatRow" }) { // a.mu is held
+			h.front = ax.BundleID // arrives during the first scroll back
+		}
+	}
+	out, err := h.draft(idHidden, "x")
+	require.NoError(t, err)
+	assert.True(t, out.Verified)
+	assert.Equal(t, h.app.maxOff-1, h.app.mainOff, "one scroll back, then none once the user is in WhatsApp")
 }

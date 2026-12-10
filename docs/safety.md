@@ -16,11 +16,12 @@ It never sends
 
 No code path in whatsapp-mcp presses send. That holds because of what the code is able to do to WhatsApp at all, not because of a check that could be skipped.
 
-whatsapp-mcp changes WhatsApp's state in exactly three ways, all in `pkg/draft`:
+whatsapp-mcp changes WhatsApp's state in exactly four ways, all in `pkg/draft`:
 
 1. **It sets the message box's text.** It sets the Accessibility value (`AXValue`) of the message box element (`ChatBar_ComposerTextView`). Setting a text field's value types nothing and presses no key, so there is no Return key press that could send it.
 2. **It presses a chat in the chat list.** It performs the Accessibility press action (`AXPress`) on the chat-list row whose name matches the chat, or on the "Archived" entry to reach an archived chat. These are the only elements it presses (`pkg/draft/ax/ax_darwin.c`).
-3. **It opens a one-to-one chat by link.** It runs `/usr/bin/open -g whatsapp://send?phone=<digits>`. Despite the word `send` in the link, this only opens that chat. No text is passed in the link. `-g` opens it without making WhatsApp the active app, so your keyboard input keeps going to the app you are using, although WhatsApp's window may move up in the window stacking order (see the comment in `pkg/draft/ax/front.go`).
+3. **It scrolls the chat list.** When the chat's row is not on screen, it performs the Accessibility scroll-into-view action (`AXScrollToVisible`) on the last chat-list row on screen, which asks WhatsApp to show that row in full, then reads the rows again. It repeats this until the chat's row shows, at most 100 times. Afterwards it scrolls the list back the same way, until the row that was first on screen before is first again. Scrolling opens nothing and presses nothing, and it stops as soon as WhatsApp is the frontmost app and you have used the Mac in the last 3 minutes.
+4. **It opens a one-to-one chat by link.** It runs `/usr/bin/open -g whatsapp://send?phone=<digits>`. Despite the word `send` in the link, this only opens that chat. No text is passed in the link. `-g` opens it without making WhatsApp the active app, so your keyboard input keeps going to the app you are using, although WhatsApp's window may move up in the window stacking order (see the comment in `pkg/draft/ax/front.go`).
 
 It never sends keyboard or mouse events, never uses AppleScript, never makes WhatsApp the active app, and never touches the Send button or the Chat menu's Send item.
 
@@ -29,7 +30,7 @@ A test enforces this. `pkg/draft/forbidden_test.go` scans every non-test source 
 - any synthetic input or scripting call: `CGEventPost`, `CGEventPostToPid`, `CGEventCreateKeyboardEvent`, `CGEventCreateMouseEvent`, `CGEventCreateScrollWheelEvent`, `keystroke`, `key code`, `osascript`;
 - anything that brings an app forward: `activateWithOptions`, `.activate(`, `NSApplicationActivate`, `AXRaise`, `kAXRaiseAction`;
 - anything that names or confirms a send: `"Send"`, `AXConfirm`;
-- `AXUIElementPerformAction` with any action other than `kAXPressAction`, or `AXUIElementSetAttributeValue` with any attribute other than `kAXValueAttribute`, or either of them outside `pkg/draft/ax`.
+- `AXUIElementPerformAction` with any action other than `kAXPressAction` or `AXScrollToVisible`, or `AXUIElementSetAttributeValue` with any attribute other than `kAXValueAttribute`, or either of them outside `pkg/draft/ax`. The SDK has no constant for `AXScrollToVisible`, so `pkg/draft/ax/ax_darwin.c` defines one, and the test checks that it is defined as that action and nothing else.
 
 The same test plants each forbidden use in a sample and checks that it is caught, so the scan cannot pass by finding nothing.
 
@@ -54,7 +55,8 @@ A draft that lands in the wrong chat, overwrites something you typed, or switche
 | The chat has a saved, unsent draft, or one that cannot be read | It may be your own text. Opening the chat by link erases a saved draft, and opening it from the list restores the draft into the box, where it could be overwritten. | Asks you to send or clear it, or to open the chat yourself. |
 | The chat currently open in WhatsApp has text in its message box, and the target chat is opened by link | That text may be yours and not yet saved, and the link could erase it. | Asks you to send or clear it first. |
 | Two visible rows in the chat list have the chat's name | Pressing either could open the wrong chat. | Asks you to draft it yourself. |
-| The chat's row is not visible in the chat list | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. See [limitations.md](limitations.md). | Asks you to open or pin the chat. |
+| The chat's row is not in the chat list, even after scrolling it | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. Drafting scrolls the list to look for the row, and gives up at the end of the list or after 100 scrolls. See [limitations.md](limitations.md#chats-far-down-the-chat-list). | Asks you to open or pin the chat. |
+| You start using WhatsApp while the chat list is being scrolled | Scrolling the list under you would get in your way. While it is still looking for the row, nothing has been pressed, so drafting stops and leaves the list where it is. Once the row has been pressed, only the scroll back stops, and the draft goes ahead. | While looking: asks the assistant to try again in a few minutes. |
 | The chat is archived and the Archived entry is not visible | Its row cannot be reached. | Asks you to open Archived or unarchive the chat. |
 | WhatsApp does not open the chat within 5 seconds | The title never matched, so the open chat may be the wrong one. The message box is not touched. | Asks the assistant to try again, then you to open the chat yourself. |
 | The message box already has text, at any point in a 500 ms window after the chat opens | It may be yours. WhatsApp can restore a saved draft a moment after the chat opens, so a single empty read is not enough. | "it was left as is", and asks you to send or clear it. |

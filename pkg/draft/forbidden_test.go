@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,20 +22,30 @@ var forbiddenTokens = []string{
 	".activate(", "NSApplicationActivate", "AXRaise", "kAXRaiseAction", `"Send"`, "AXConfirm",
 }
 
+// scrollDefinition is the one definition the scroll action constant may have. The constant is
+// allowed in AXUIElementPerformAction beside kAXPressAction, so pinning its value keeps it from
+// standing in for any other action.
+const scrollDefinition = `#define WA_SCROLL_TO_VISIBLE_ACTION CFSTR("AXScrollToVisible")`
+
+// scrollDefine matches any definition of the scroll action constant, capturing its value.
+var scrollDefine = regexp.MustCompile(`#define\s+WA_SCROLL_TO_VISIBLE_ACTION\s+(.*)`)
+
 // ident matches a C identifier, for the call patterns below.
 const ident = `[A-Za-z_][A-Za-z0-9_]*`
 
 // restrictedCalls are the Accessibility calls that change WhatsApp. Each may
-// appear only in pkg/draft/ax, only as a direct call, and only with its one
-// allowed constant: the only action is a press, and the only attribute set is
-// the message box's value (never focus, frontmost or anything else).
+// appear only in pkg/draft/ax, only as a direct call, and only with an
+// allowed constant: the only actions are a press and scrolling an element into
+// view, and the only attribute set is the message box's value (never focus,
+// frontmost or anything else).
 var restrictedCalls = []struct {
-	fn, allowed string
-	call        *regexp.Regexp // one call, capturing the constant argument
+	fn      string
+	allowed []string
+	call    *regexp.Regexp // one call, capturing the constant argument
 }{
-	{"AXUIElementPerformAction", "kAXPressAction",
+	{"AXUIElementPerformAction", []string{"kAXPressAction", "WA_SCROLL_TO_VISIBLE_ACTION"},
 		regexp.MustCompile(`AXUIElementPerformAction\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*\)`)},
-	{"AXUIElementSetAttributeValue", "kAXValueAttribute",
+	{"AXUIElementSetAttributeValue", []string{"kAXValueAttribute"},
 		regexp.MustCompile(`AXUIElementSetAttributeValue\s*\(\s*` + ident + `\s*,\s*(` + ident + `)\s*,\s*` + ident + `\s*\)`)},
 }
 
@@ -108,9 +119,14 @@ func violations(rel, text string) []string {
 			out = append(out, rel+": "+r.fn+" used other than as a direct call with a constant")
 		}
 		for _, c := range calls {
-			if c[1] != r.allowed {
+			if !slices.Contains(r.allowed, c[1]) {
 				out = append(out, rel+": "+r.fn+" with "+c[1])
 			}
+		}
+	}
+	for _, m := range scrollDefine.FindAllString(text, -1) {
+		if strings.TrimSpace(m) != scrollDefinition {
+			out = append(out, rel+": WA_SCROLL_TO_VISIBLE_ACTION defined as other than AXScrollToVisible")
 		}
 	}
 	return out
@@ -119,6 +135,10 @@ func violations(rel, text string) []string {
 func TestNoForbiddenAPIs(t *testing.T) {
 	root := repoRoot(t)
 	files := sourceFiles(t, root)
+	// Positive control on the scroll constant: it is defined, as the one action it may be.
+	c, err := os.ReadFile(filepath.Join(root, "pkg", "draft", "ax", "ax_darwin.c"))
+	require.NoError(t, err)
+	require.True(t, strings.Contains(string(c), scrollDefinition), "pkg/draft/ax/ax_darwin.c does not define %s", scrollDefinition)
 	// Positive controls on the walk: these files must be among those scanned.
 	for _, want := range []string{"main.go", "pkg/draft/draft.go", "pkg/draft/ax/ax.go", "pkg/draft/ax/ax_darwin.c"} {
 		require.Contains(t, files, filepath.FromSlash(want), "walk missed %s", want)
@@ -142,6 +162,13 @@ func TestViolationsCatchesEachRule(t *testing.T) {
 	require.NotEmpty(t, violations("pkg/draft/ax/a.c", "AXUIElementPerformAction(el, action);"), "variable action")
 	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `AXUIElementPerformAction(el, CFSTR("AXPress"));`), "indirect action")
 	require.Empty(t, violations("pkg/draft/ax/a.c", "rc = AXUIElementPerformAction(match, kAXPressAction);"))
+	require.Empty(t, violations("pkg/draft/ax/a.c", "rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);"))
+	require.NotEmpty(t, violations("pkg/x/a.c", "AXUIElementPerformAction(el, WA_SCROLL_TO_VISIBLE_ACTION);"), "scroll outside ax")
+	require.Empty(t, violations("pkg/draft/ax/a.c", scrollDefinition))
+	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `#define WA_SCROLL_TO_VISIBLE_ACTION CFSTR("AXShowMenu")`),
+		"scroll constant redefined as another action")
+	require.NotEmpty(t, violations("pkg/draft/ax/a.c", `#define WA_SCROLL_TO_VISIBLE_ACTION kAXPickAction`),
+		"scroll constant redefined as another action")
 
 	setValue := "AXError err = AXUIElementSetAttributeValue(el, kAXValueAttribute, s);"
 	require.NotEmpty(t, violations("pkg/x/a.c", setValue), "set outside ax")

@@ -397,7 +397,18 @@ void wa_free_strings(char **strs, long count) {
 	free(strs);
 }
 
-int wa_press_row(AXUIElementRef list, const char *description) {
+// AXScrollToVisible has no constant in the SDK headers. It asks the app to
+// scroll an element fully into view; it types nothing and presses nothing.
+// pkg/draft/forbidden_test.go pins this definition.
+#define WA_SCROLL_TO_VISIBLE_ACTION CFSTR("AXScrollToVisible")
+
+// Finds the chat rows of the list (its children other than the archive cell)
+// whose AXDescription equals description exactly. Sets *matches to how many
+// there are and, when there is at least one, *first to the first of them
+// (owned). Returns WA_OK, or an error that ended the search.
+static int match_rows(AXUIElementRef list, const char *description, AXUIElementRef *first, int *matches) {
+	*first = NULL;
+	*matches = 0;
 	CFStringRef want = CFStringCreateWithCString(kCFAllocatorDefault, description, kCFStringEncodingUTF8);
 	if (want == NULL) {
 		return WA_BAD_TEXT;
@@ -406,10 +417,8 @@ int wa_press_row(AXUIElementRef list, const char *description) {
 	AXError err = copy_children(list, &kids);
 	if (err != kAXErrorSuccess) {
 		CFRelease(want);
-		return err == kAXErrorNoValue ? WA_NOT_FOUND : err;
+		return err == kAXErrorNoValue ? WA_OK : err;
 	}
-	AXUIElementRef match = NULL;
-	int matches = 0;
 	int rc = WA_OK;
 	CFIndex n = CFArrayGetCount(kids);
 	for (CFIndex i = 0; i < n; i++) {
@@ -422,23 +431,59 @@ int wa_press_row(AXUIElementRef list, const char *description) {
 			break;
 		}
 		if (!archive && eq) {
-			match = k;
-			matches++;
-		}
-	}
-	if (rc == WA_OK) {
-		if (matches == 0) {
-			rc = WA_NOT_FOUND;
-		} else if (matches > 1) {
-			// Two visible chats share the name; pressing either could open
-			// the wrong one.
-			rc = WA_AMBIGUOUS;
-		} else {
-			rc = AXUIElementPerformAction(match, kAXPressAction);
+			if (*first == NULL) {
+				CFRetain(k);
+				*first = k;
+			}
+			(*matches)++;
 		}
 	}
 	CFRelease(kids);
 	CFRelease(want);
+	if (rc != WA_OK && *first != NULL) {
+		CFRelease(*first);
+		*first = NULL;
+	}
+	return rc;
+}
+
+int wa_press_row(AXUIElementRef list, const char *description) {
+	AXUIElementRef match = NULL;
+	int matches = 0;
+	int rc = match_rows(list, description, &match, &matches);
+	if (rc != WA_OK) {
+		return rc;
+	}
+	if (matches == 0) {
+		rc = WA_NOT_FOUND;
+	} else if (matches > 1) {
+		// Two visible chats share the name; pressing either could open
+		// the wrong one.
+		rc = WA_AMBIGUOUS;
+	} else {
+		rc = AXUIElementPerformAction(match, kAXPressAction);
+	}
+	if (match != NULL) {
+		CFRelease(match);
+	}
+	return rc;
+}
+
+int wa_scroll_row(AXUIElementRef list, const char *description) {
+	AXUIElementRef match = NULL;
+	int matches = 0;
+	int rc = match_rows(list, description, &match, &matches);
+	if (rc != WA_OK) {
+		return rc;
+	}
+	if (matches == 0) {
+		return WA_NOT_FOUND;
+	}
+	// Scrolling opens nothing, so a name shared by two rows is no hazard
+	// here: the first is scrolled into view. (WhatsApp exposes the selected
+	// chat's row twice, as two elements with one frame.)
+	rc = AXUIElementPerformAction(match, WA_SCROLL_TO_VISIBLE_ACTION);
+	CFRelease(match);
 	return rc;
 }
 

@@ -124,8 +124,17 @@ sequenceDiagram
             D->>W: Press the Archived entry, then look for the row again
             Note over D: Refuse if the Archived entry is not visible
         end
+        opt Row still not visible
+            loop Up to 100 times, until the row shows or the list stops moving
+                Note over D: Stop if WhatsApp is frontmost and the Mac was used in the last 3 minutes
+                D->>W: Scroll the last visible row fully into view (AXScrollToVisible), read the rows again
+            end
+        end
         Note over D: Refuse if the row is still not visible
         D->>W: Press the chat's row
+        opt The list was scrolled
+            D->>W: Scroll it back until the row first on screen before is first again
+        end
     end
     loop Up to 5 seconds
         D->>W: Read the open chat's title
@@ -153,7 +162,7 @@ A few things the diagram compresses:
 - **The lock is a file lock** (`flock`) on `draft.lock` in the state directory, so it serialises drafts across every `serve` process on your Mac, not only within one. Each MCP client session usually starts its own server process, and two drafts at once would race the single WhatsApp window.
 - **The frontmost app is read from LaunchServices** (`/usr/bin/lsappinfo`) in a fresh process each time. If it cannot be determined, the code treats it as possibly WhatsApp. Idle time is `HIDIdleTime` from `/usr/sbin/ioreg`, which counts keyboard and mouse input to the whole Mac.
 - **Names are compared exactly**, after stripping the invisible left-to-right and right-to-left marks WhatsApp puts in some labels and the surrounding spaces.
-- **The link is `open -g`**, which opens the chat without bringing WhatsApp forward. It only works for one-to-one chats with a known phone number. Everything else is opened by pressing its row in the chat list, which only exposes the rows currently on screen. See [limitations.md](limitations.md).
+- **The link is `open -g`**, which opens the chat without bringing WhatsApp forward. It only works for one-to-one chats with a known phone number. Everything else is opened by pressing its row in the chat list, which only exposes the rows currently on screen, so drafting scrolls the list to bring a row into view. See [limitations.md](limitations.md#chats-far-down-the-chat-list).
 
 Backup data flow
 ----------------

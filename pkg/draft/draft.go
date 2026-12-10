@@ -16,8 +16,9 @@
 //  4. Take the cross-process draft lock; repeat checks 2 and 3 under it.
 //  5. Navigate, unless the chat is already open: by link for a chat with a
 //     phone number, otherwise by pressing its row (after the Archived entry,
-//     for an archived chat). Either way, refuse first if the chat has a saved
-//     draft or one that cannot be read.
+//     for an archived chat, and after scrolling the list to bring the row on
+//     screen, then scrolling it back). Either way, refuse first if the chat
+//     has a saved draft or one that cannot be read.
 //  6. Wait for the title to match; on timeout, stop without touching the box.
 //  7. Refuse if the message box is not empty, or stops being empty within
 //     the settle window (a saved draft restored a moment after opening).
@@ -32,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +52,7 @@ type UI interface {
 	VisibleChatRows() ([]string, error)
 	PressChatRow(string) error
 	PressArchived() error
+	ScrollRowIntoView(string) error
 }
 
 // Env holds everything drafting touches outside the store, so tests can inject fakes.
@@ -87,6 +90,10 @@ type Drafter struct {
 
 // New returns a Drafter reading chats from s.
 func New(s *store.Store, env Env) *Drafter { return &Drafter{chats: s, env: env} } //nolint:gocritic // copied once at startup
+
+// maxScrollSteps bounds how many times the chat list is scrolled down while
+// looking for a chat's row.
+const maxScrollSteps = 100
 
 // lockWait bounds how long a draft waits for another one to finish.
 const lockWait = 30 * time.Second
@@ -245,6 +252,12 @@ func (d *Drafter) guard(ui UI) error {
 	if err != nil {
 		return uiError("read the chat list", err)
 	}
+	return d.notInUse()
+}
+
+// notInUse refuses when WhatsApp is (or may be) the frontmost app and the Mac
+// was used within the idle threshold: the user may be using WhatsApp.
+func (d *Drafter) notInUse() error {
 	front := d.env.Frontmost()
 	if front != ax.BundleID && front != "" {
 		return nil
@@ -351,6 +364,16 @@ func (d *Drafter) openByRow(ctx context.Context, ui UI, chat *store.Chat) error 
 		}
 	}
 	if row == "" {
+		var back func()
+		row, back, err = d.scrollToRow(ctx, ui, chat.Name)
+		// The list is scrolled back once the row is pressed, or straight
+		// away if it was not found; the press needs the row on screen.
+		defer back()
+		if err != nil {
+			return err
+		}
+	}
+	if row == "" {
 		return notVisible(chat.Name)
 	}
 	if err := ui.PressChatRow(row); err != nil {
@@ -372,6 +395,12 @@ func findRow(ui UI, name string) (string, error) {
 	if err != nil {
 		return "", uiError("read the chat list", err)
 	}
+	return matchRow(rows, name)
+}
+
+// matchRow returns the row whose name matches, "" if none does, or an error if
+// more than one does.
+func matchRow(rows []string, name string) (string, error) {
 	match := ""
 	for _, r := range rows {
 		if normalize(r) == normalize(name) {
@@ -382,6 +411,92 @@ func findRow(ui UI, name string) (string, error) {
 		}
 	}
 	return match, nil
+}
+
+// scrollToRow looks for the chat's row below the rows on screen. WhatsApp
+// exposes only the rows on screen and offers no scroll action on the list, so
+// it asks WhatsApp to scroll the last row on screen fully into view, which
+// should move the list on by about a row, and reads the rows again. It stops when
+// the row shows, when the list stops moving (its end, or a WhatsApp that
+// ignores the request), after maxScrollSteps, or when the user may be using
+// WhatsApp. It never presses anything.
+//
+// It returns the row ("" if not found) and back, which scrolls the list back
+// to where it was; back must be called, after the row is pressed.
+func (d *Drafter) scrollToRow(ctx context.Context, ui UI, name string) (row string, back func(), err error) {
+	back = func() {}
+	rows, err := ui.VisibleChatRows()
+	if err != nil {
+		return "", back, uiError("read the chat list", err)
+	}
+	if len(rows) == 0 {
+		return "", back, nil
+	}
+	anchor := rows[0]
+	for steps := 0; steps < maxScrollSteps; steps++ {
+		if err := d.notInUse(); err != nil {
+			// The user may be in WhatsApp: no more scrolling, back included.
+			return "", func() {}, err
+		}
+		if err := ui.ScrollRowIntoView(rows[len(rows)-1]); err != nil {
+			return "", back, uiError("scroll the chat list", err)
+		}
+		back = func() { d.scrollBack(ctx, ui, anchor, steps+1) }
+		next, err := d.waitForRows(ctx, ui, rows)
+		if err != nil {
+			return "", back, err
+		}
+		if next == nil {
+			return row, back, nil // the end of the list
+		}
+		rows = next
+		if row, err = matchRow(rows, name); err != nil {
+			return "", back, err
+		}
+		// A row found at the bottom edge may be cut off, with a row of
+		// the same name just below it: scroll once more to see past it.
+		if row != "" && row != rows[len(rows)-1] {
+			return row, back, nil
+		}
+	}
+	return row, back, nil
+}
+
+// scrollBack scrolls the chat list up until anchor, the row that was first on
+// screen before scrolling, is first on screen again, by asking WhatsApp to
+// scroll the first row on screen fully into view. It is best effort: the draft
+// does not depend on it, so it stops quietly at the first failure, when the
+// list stops moving, after steps more scrolls than it took to get here, or
+// when the user may be using WhatsApp.
+func (d *Drafter) scrollBack(ctx context.Context, ui UI, anchor string, steps int) {
+	rows, err := ui.VisibleChatRows()
+	for i := 0; i < 2*steps && err == nil && len(rows) > 0 && rows[0] != anchor; i++ {
+		if d.notInUse() != nil || ui.ScrollRowIntoView(rows[0]) != nil {
+			return
+		}
+		rows, err = d.waitForRows(ctx, ui, rows)
+	}
+}
+
+// waitForRows polls the rows on screen until they differ from before, and
+// returns them, or nil if they have not changed within the settle window.
+func (d *Drafter) waitForRows(ctx context.Context, ui UI, before []string) ([]string, error) {
+	deadline := time.Now().Add(d.env.Settle)
+	for {
+		rows, err := ui.VisibleChatRows()
+		if err != nil {
+			return nil, uiError("read the chat list", err)
+		}
+		if !slices.Equal(rows, before) {
+			return rows, nil
+		}
+		if !time.Now().Before(deadline) {
+			return nil, nil
+		}
+		if err := sleep(ctx, d.env.PollEvery); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // pollRow waits for the chat's row to show (the archived list renders a moment
