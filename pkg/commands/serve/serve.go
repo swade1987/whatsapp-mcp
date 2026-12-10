@@ -19,11 +19,27 @@ import (
 // Run serves s on transport until the client disconnects or ctx ends. ctx ending is a clean stop,
 // not an error: it is how Ctrl-C and SIGTERM (from an MCP client or launchd) shut serve down.
 func Run(ctx context.Context, s *Server, transport mcp.Transport) error {
-	err := s.New().Run(ctx, transport)
+	srv := s.New()
+	srv.AddReceivingMiddleware(cancelWith(ctx))
+	err := srv.Run(ctx, transport)
 	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return nil
 	}
 	return err
+}
+
+// cancelWith cancels each request's context when stop ends. The SDK does not: when the server stops,
+// it waits for requests in progress, so a long transcription would otherwise hold up Ctrl-C or SIGTERM
+// until it finished.
+func cancelWith(stop context.Context) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			defer context.AfterFunc(stop, cancel)()
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // Execute opens the real store, transcriber and drafter and serves over stdio.
