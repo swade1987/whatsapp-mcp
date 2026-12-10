@@ -1,0 +1,116 @@
+Contributing to whatsapp-mcp
+============================
+
+This guide covers how to set up a development machine, run the tests safely, and get a change merged. By taking part you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
+Start with an issue
+-------------------
+
+Open an issue before you write code, unless the change is a typo or a broken link. Agreeing on the problem first saves you from building something that cannot be merged, for example a feature that sends messages (whatsapp-mcp never sends, by design) or one that needs a platform other than macOS.
+
+Before you open one, check [docs/limitations.md](docs/limitations.md), [docs/faq.md](docs/faq.md) and [docs/roadmap.md](docs/roadmap.md), and search the existing issues.
+
+Do not report a security problem in a public issue. Follow [SECURITY.md](SECURITY.md) instead.
+
+Development setup
+-----------------
+
+whatsapp-mcp builds and runs only on macOS. The draft code calls the macOS Accessibility API through cgo (`pkg/draft/ax`), so you need:
+
+- macOS with the WhatsApp desktop app installed, if you want to run it or the live tests
+- Go, at the version in `go.mod`
+- the Xcode Command Line Tools (`xcode-select --install`), which provide the C compiler cgo uses
+- [Homebrew](https://brew.sh)
+
+Then, from the repository root:
+
+```sh
+brew install golangci-lint
+go install golang.org/x/tools/cmd/goimports@latest
+make initialise
+```
+
+`go install` puts `goimports` in `$(go env GOPATH)/bin`, which must be on your `PATH` for the hooks to find it.
+
+`make initialise` installs [pre-commit](https://pre-commit.com) through Homebrew if it is missing, installs the git hooks, and runs every hook once against the whole tree. The hooks (`.pre-commit-config.yaml`) run `go fmt`, `goimports`, `go mod tidy`, `go build`, the unit tests and golangci-lint before each commit, and check the commit message format. CI runs golangci-lint at the version pinned in `.github/workflows/golangci-lint.yml`; use the same major version locally.
+
+To build and install your working copy with its version stamped in:
+
+```sh
+make install
+```
+
+This installs `whatsapp-mcp` into your Go bin directory. [docs/installation.md](docs/installation.md) covers connecting it to an MCP client and granting the macOS permissions it needs.
+
+Voice-note transcription is optional. It needs `ffmpeg` and `whisper-cli` on your `PATH` (`brew install ffmpeg whisper-cpp`) and the Whisper model, which `make model` downloads (about 1.6 GB) into `~/Library/Application Support/whatsapp-mcp/models/`.
+
+Tests
+-----
+
+```sh
+go test ./...
+```
+
+The unit tests use fixture data and temporary directories. They do not read your WhatsApp data or touch the WhatsApp app, and they are what CI runs (on a macOS runner, alongside `go vet`).
+
+### Live tests
+
+A few tests run against the real WhatsApp app and its data on your machine. They skip unless you set `WAMCP_LIVE=1`, so a plain `go test ./...` never runs them. The app you run them from (usually your terminal) needs Full Disk Access to read WhatsApp's data, and Accessibility for the tests in `pkg/draft` and `pkg/draft/ax`, which talk to the WhatsApp app. Grant both in System Settings > Privacy & Security; [docs/configuration.md](docs/configuration.md) explains each permission.
+
+| Test | Package | What it does |
+|---|---|---|
+| `TestLiveCounts` | `pkg/store` | Opens WhatsApp's databases read-only and checks every chat can be looked up. |
+| `TestLiveTranscribe` | `pkg/transcribe` | Transcribes the newest voice note it finds. Needs `ffmpeg`, `whisper-cli` and the model. |
+| `TestLiveReadsTitleAndComposer` | `pkg/draft/ax` | Reads the open chat's title and message box through Accessibility. Changes nothing, and skips while WhatsApp is the frontmost app. |
+| `TestLiveListChats` | `pkg/commands/serve` | Starts a built binary as an MCP server and calls `list_chats`. Also needs `WAMCP_BIN` set to the path of the binary. Never drafts. |
+| `TestLiveDraftOwnChat` | `pkg/draft` | Places a test draft in one chat through the real app, then clears it. The only live test that changes anything. |
+
+`TestLiveDraftOwnChat` drafts only into the one chat you name, and it needs both of these set as well as `WAMCP_LIVE=1`:
+
+- `WAMCP_LIVE_CHAT_ID`: the chat's ID, as `list_chats` reports it
+- `WAMCP_LIVE_CHAT_NAME`: that chat's exact name
+
+Pick a chat you own and do not mind being used for tests. Your own "message yourself" chat is a good choice. The test refuses to run unless the chat with that ID has that name, and it skips rather than risk disturbing you: when WhatsApp is frontmost or has no window, or when the chat already has a saved draft or text in its message box. It clears the box afterwards only if the box still holds exactly the test text.
+
+Run one live test at a time, with WhatsApp open but in the background:
+
+```sh
+WAMCP_LIVE=1 go test ./pkg/store -run TestLive -v
+WAMCP_LIVE=1 WAMCP_LIVE_CHAT_ID=<id> WAMCP_LIVE_CHAT_NAME='<name>' go test ./pkg/draft -run TestLiveDraftOwnChat -v
+```
+
+With `-v`, live tests print real chat names and message text. Do not paste their output into an issue, a pull request or a log you share.
+
+Commits
+-------
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): subject`, for example `fix(draft): refuse when the message box already has text`. The commit-msg hook checks this locally, and the `commit-lint` check (`@commitlint/config-conventional`) checks every commit in a pull request.
+
+Every commit must carry a `Signed-off-by` line, which certifies that you wrote the change or have the right to submit it under the project's license, as set out in the [Developer Certificate of Origin](https://developercertificate.org). Add it with `-s`:
+
+```sh
+git commit -s -m "fix(draft): refuse when the message box already has text"
+```
+
+The required `DCO` check fails any pull request with an unsigned commit. To fix commits you already made on your branch:
+
+```sh
+git rebase --signoff origin/main
+git push --force-with-lease
+```
+
+Pull requests
+-------------
+
+- Keep each pull request small and about one thing, and link the issue it resolves with `Closes #<number>` in the description.
+- Give the pull request a Conventional Commit title. Pull requests are squash-merged, so the title becomes the commit on `main`, and the `pr-lint` check enforces the format.
+- Add or update tests for any change in behaviour, and update the docs in `docs/` when what a user sees changes.
+- Never put personal data in tests, fixtures, logs or screenshots: no real message text, contact names or phone numbers. Use made-up values.
+- Fill in the pull request template, including how you verified the change.
+
+CI runs the tests and `go vet` on macOS, golangci-lint, the DCO check, and the commit and title checks. A maintainer reviews every pull request before it is merged.
+
+Releases
+--------
+
+Contributors do not cut releases. [release-please](https://github.com/googleapis/release-please) reads the Conventional Commit messages on `main` and keeps a release pull request open with the next version and its changelog. A maintainer merges that pull request to publish a release. This is why the commit type matters: `fix` produces a patch release, `feat` a minor release, and a `!` after the type (or a `BREAKING CHANGE:` footer) a major release.
