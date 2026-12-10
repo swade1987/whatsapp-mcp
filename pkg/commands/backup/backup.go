@@ -63,7 +63,17 @@ func Backup(ctx context.Context, cfg Config) (pkgbackup.Report, error) {
 		tr, closeTr = nil, func() error { return nil }
 	}
 	defer closeLogged(closeTr, "transcriber")
-	return b.Run(ctx, st, tr, cfg.Version)
+	rep, err := b.Run(ctx, st, tr, cfg.Version)
+	if err != nil {
+		return rep, err
+	}
+	// The run is recorded, and the backup lock is still held. A failed snapshot, including one
+	// stopped by Ctrl-C or SIGTERM, leaves the previous one in place and does not fail the run,
+	// whose copy is saved.
+	if err := b.Snapshot(ctx); err != nil {
+		zap.L().Warn("backup: snapshot failed", zap.String("snapshot", pkgbackup.SnapshotPath(file)), zap.Error(err))
+	}
+	return rep, nil
 }
 
 func openFailure(err error, stateDir string) error {

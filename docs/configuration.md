@@ -214,6 +214,7 @@ whatsapp-mcp keeps its own files in one directory, `~/Library/Application Suppor
 | `backup.sqlite` | backup | Your backup. See [backup.md](backup.md#where-it-lives). |
 | `backup.sqlite.lock` | backup | A lock file that stops two backups of the same file running at once. It sits beside the backup, wherever `--backup-file` puts it. |
 | `no-backup-transcription` | setup `--no-backup-transcription`, or you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [backup.md](backup.md#voice-note-transcription). |
+| `backup-snapshot.sqlite` | backup | A complete copy of the backup for off-site backup tools, replaced after each run that worked. It sits beside the backup, named after it, wherever `--backup-file` puts it. See [backup.md](backup.md#what-the-backup-is-for). |
 | `backup.log` | backup job | The hourly job's output. |
 | `whatsapp-mcp-backup` | setup | The launcher the hourly job runs, which holds its Full Disk Access grant. |
 

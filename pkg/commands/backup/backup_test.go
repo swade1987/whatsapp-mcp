@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/swade1987/whatsapp-mcp/pkg/backup"
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
@@ -29,6 +32,16 @@ func TestBackupAgainstFixture(t *testing.T) {
 	info, err := os.Stat(filepath.Join(state, "backup.sqlite"))
 	require.NoError(t, err)
 	assert.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+
+	snapPath := filepath.Join(state, "backup-snapshot.sqlite")
+	require.FileExists(t, snapPath, "a run that worked leaves a snapshot for off-site backup tools")
+	snap, err := sql.Open("sqlite", "file:"+snapPath+"?mode=ro")
+	require.NoError(t, err)
+	defer func() { _ = snap.Close() }()
+	var status string
+	require.NoError(t, snap.QueryRowContext(context.Background(),
+		`SELECT status FROM backup_runs ORDER BY run_id DESC LIMIT 1`).Scan(&status))
+	assert.Equal(t, "ok", status, "the snapshot is taken after the run is recorded as finished")
 }
 
 func TestBackupSurvivesTranscriberFailure(t *testing.T) {
@@ -58,13 +71,15 @@ func TestBackupPermissionErrorIsLoud(t *testing.T) {
 	assert.True(t, errors.Is(err, fs.ErrPermission), err.Error())
 	assert.Contains(t, err.Error(), "Full Disk Access")
 	assert.Contains(t, err.Error(), LauncherPath(state))
+	assert.NoFileExists(t, filepath.Join(state, "backup-snapshot.sqlite"), "a failed run writes no snapshot")
 
 	b, err := backup.Open(filepath.Join(state, "backup.sqlite"))
 	require.NoError(t, err)
 	defer func() { _ = b.Close() }()
 	var n int
 	var msg string
-	require.NoError(t, b.DB().QueryRow(`SELECT COUNT(*), COALESCE(MAX(error), '') FROM backup_runs WHERE status = 'failed'`).Scan(&n, &msg))
+	require.NoError(t, b.DB().QueryRowContext(context.Background(),
+		`SELECT COUNT(*), COALESCE(MAX(error), '') FROM backup_runs WHERE status = 'failed'`).Scan(&n, &msg))
 	assert.Equal(t, 1, n)
 	assert.Contains(t, msg, "Full Disk Access")
 }
@@ -178,4 +193,71 @@ func TestNoBackupTranscriptionFile(t *testing.T) {
 	assert.True(t, runTranscribing(t, bin, false), "without the file, the backup transcribes")
 	assert.False(t, runTranscribing(t, bin, true), "with the file, the backup must not start ffmpeg")
 	assert.True(t, runTranscribing(t, bin, true, "--max-transcriptions", "5"), "an explicit flag wins over the file")
+}
+
+// A run that fails after opening WhatsApp's data leaves no snapshot, so off-site tools never copy one
+// taken mid-failure.
+func TestFailedRunWritesNoSnapshot(t *testing.T) {
+	container := storetest.Build(t)
+	db, err := sql.Open("sqlite", filepath.Join(container, "ChatStorage.sqlite"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(context.Background(), `DROP TABLE ZWAMESSAGE`)
+	require.NoError(t, errors.Join(err, db.Close()))
+	state := filepath.Join(t.TempDir(), "state")
+
+	_, err = Backup(context.Background(), Config{ContainerDir: container, StateDir: state})
+	require.Error(t, err, "the run cannot read messages")
+	require.FileExists(t, filepath.Join(state, "backup.sqlite"))
+	assert.NoFileExists(t, filepath.Join(state, "backup-snapshot.sqlite"))
+}
+
+// Ctrl-C or SIGTERM while voice notes are transcribing stops the run after its copy is saved. The
+// run still succeeds, but the snapshot is not written: it warns, keeps the previous snapshot and
+// leaves no temporary file.
+func TestStoppedSnapshotKeepsThePreviousOne(t *testing.T) {
+	container := storetest.Build(t)
+	state := filepath.Join(t.TempDir(), "state")
+	_, err := Backup(context.Background(), Config{ContainerDir: container, StateDir: state})
+	require.NoError(t, err)
+	snapPath := filepath.Join(state, "backup-snapshot.sqlite")
+	before, err := os.ReadFile(snapPath)
+	require.NoError(t, err)
+
+	// A stand-in model and an ffmpeg that says it started, then hangs until it is killed.
+	require.NoError(t, os.MkdirAll(filepath.Join(state, "models"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(state, "models", "ggml-large-v3-turbo.bin"), nil, 0o600))
+	stubs := t.TempDir()
+	started := filepath.Join(t.TempDir(), "started")
+	//nolint:gosec // the stubs must be executable
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "ffmpeg"), []byte("#!/bin/sh\ntouch \"$STUB_STARTED\"\nexec sleep 30\n"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "whisper-cli"), []byte("#!/bin/sh\nexit 1\n"), 0o700)) //nolint:gosec // as above
+	t.Setenv("PATH", stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("STUB_STARTED", started)
+
+	core, logs := observer.New(zap.WarnLevel)
+	t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+
+	_, err = Backup(ctx, Config{ContainerDir: container, StateDir: state, MaxTranscriptions: 5})
+	require.NoError(t, err, "the copy was saved, so the run worked")
+	require.FileExists(t, started, "the run was stopped while transcribing")
+	require.Equal(t, 1, logs.FilterMessage("backup: snapshot failed").Len(), "a stopped snapshot is logged")
+	after, err := os.ReadFile(snapPath)
+	require.NoError(t, err)
+	require.Equal(t, before, after, "the previous snapshot is kept")
+	require.NoFileExists(t, filepath.Join(state, ".backup-snapshot.sqlite.tmp"))
 }
