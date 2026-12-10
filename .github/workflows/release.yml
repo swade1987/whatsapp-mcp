@@ -151,6 +151,21 @@ jobs:
           .github/scripts/verify-release.sh "$dir" "${TAG#v}" \
             --certificate-identity https://github.com/swade1987/whatsapp-mcp/.github/workflows/release.yml@refs/heads/main \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      # If any step above failed, the release may be published with missing or bad assets, so hide it
+      # as a draft. To recover, read the ::error line for the cause, then publish the release again
+      # with `gh release edit <tag> --draft=false` and re-run this failed job: GoReleaser finds the
+      # release by tag only while it is published (GitHub's get-release-by-tag API skips drafts),
+      # so a re-run against the draft would create a second release. replace_existing_artifacts in
+      # .goreleaser.yml replaces the assets already there. To keep bad assets off the release while
+      # it is published, delete them first with `gh release delete-asset`. If the job fails again
+      # with the same error, re-running will not fix it: leave the release as a draft, fix the cause
+      # on main, and ship the fix as the next release.
+      - name: Turn the release back into a draft
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
 
   release-snapshot:
     name: release-snapshot
