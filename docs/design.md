@@ -90,7 +90,7 @@ Transcribe voice notes locally
 | No transcription | Voice notes are a large part of many chats, and the assistant would miss them entirely. |
 | An English-only model | Many people send and receive voice notes in more than one language. |
 
-The model is about 1.6 GB, which is the main cost of this choice. Transcription is also slow enough that one `read_chat` call could run for minutes on a backlog, so each call transcribes at most five new notes and marks the rest `pending`. The cache is keyed by the message, the audio file's path and its size, so a re-downloaded file is transcribed again but an unchanged one never is. There is no cut-off date: any voice note whose audio is on disk is transcribed when it is read.
+The model is about 1.6 GB, which is the main cost of this choice. Transcription is also slow enough that one `read_chat` call could run for minutes on a backlog, so each call transcribes at most five new notes and marks the rest `pending`. The cache is keyed by the message, the audio file's path and its size, so a note is transcribed again only if its audio file's path or size changes. There is no cut-off date: any voice note whose audio is on disk is transcribed when it is read.
 
 The backup launcher and Full Disk Access
 ----------------------------------------
@@ -98,7 +98,7 @@ The backup launcher and Full Disk Access
 The hourly backup reads WhatsApp's data from a launchd job. Two macOS behaviours make that harder than it sounds:
 
 - A launchd job is its own "responsible process", so it does not inherit the Full Disk Access grant of your terminal or MCP client app. *Measured:* the same binary that could read the database from a terminal with the grant got "operation not permitted" when run as a LaunchAgent.
-- A grant on an ad hoc signed binary is tied to that exact build. Go signs binaries ad hoc, so every rebuild of `whatsapp-mcp` silently voids a grant given to it.
+- A grant on an ad hoc signed binary is tied to that exact build. On Apple silicon, Go signs binaries ad hoc, so every rebuild of `whatsapp-mcp` silently voids a grant given to it.
 
 **Decision:** a tiny, separate launcher, `whatsapp-mcp-backup`, holds the grant. It is built once and never rebuilt by a normal install. launchd runs it, and it starts `whatsapp-mcp backup` as a child process, which inherits the launcher's grant.
 
@@ -113,11 +113,13 @@ The hourly backup reads WhatsApp's data from a launchd job. Two macOS behaviours
 
 The launcher spawns rather than `exec`s, because `exec` would replace the launcher with `whatsapp-mcp` and make the ungranted binary the responsible process. It takes no arguments and reads no environment: the target path is fixed when it is built, so nothing can point it at another program.
 
-The trade-off is that whatever sits at that fixed path gets Full Disk Access on the next hourly run. Anything able to replace that file already runs as your user, so this adds no new attacker, but it is the reason the path is fixed and the launcher accepts no input.
+The trade-off is that whatever sits at that fixed path gets Full Disk Access on the next hourly run. The same goes for the transcription tools: `whatsapp-mcp backup` runs `ffmpeg` and `whisper-cli` as found on the `PATH` in the job's plist (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`), and they inherit the grant too. Replacing any of these files needs write access to those locations, which means already running as your user (or as an administrator), so this adds no new attacker. It is still the reason the path is fixed and the launcher accepts no input.
+
+The launcher always runs `whatsapp-mcp backup` with its defaults, so the `--max-transcriptions 0` flag, which turns transcription off, applies only when you run `backup` by hand. To keep the hourly job from running ffmpeg and whisper-cli at all, remove the model file (`models/ggml-large-v3-turbo.bin` in the state directory): transcription checks that ffmpeg, whisper-cli and the model all exist before it runs anything, and skips voice notes when one is missing.
 
 The backup's other choices follow from its purpose, which is to keep what WhatsApp might lose:
 
-- **Append-only.** Rows are never deleted, and triggers abort any `DELETE`. A message WhatsApp loses is kept and marked with when it went missing; an edited message keeps its earlier text.
+- **Append-only.** Rows are never deleted, and triggers abort any `DELETE` on the `chats` and `messages` tables. A message WhatsApp loses is kept and marked with when it went missing; an edited message keeps its earlier text.
 - **One transaction per run.** A run that fails part-way writes nothing, so a failure never marks messages as gone.
 - **A local file, not a cloud service.** No chat content leaves the Mac.
 - **No query tool.** The backup is a plain SQLite file with a documented schema ([backup.md](backup.md)), which any SQLite client, or an AI assistant with shell access, can query directly.
