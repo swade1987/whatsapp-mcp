@@ -136,23 +136,9 @@ The backup launcher setup copied into the state directory is never replaced by a
 Release archives
 ----------------
 
-Each [release](https://github.com/swade1987/whatsapp-mcp/releases) also has a signed archive for Apple silicon (`darwin-arm64`) and Intel (`darwin-amd64`). The archives are for people who are comfortable checking a download's signature and clearing macOS's quarantine flag themselves. If that is not you, use Homebrew.
+Each [release](https://github.com/swade1987/whatsapp-mcp/releases) also has an archive for Apple silicon (`darwin-arm64`) and Intel (`darwin-amd64`). The archives exist mainly so that anyone can check exactly what was built and released, as described in [verifying-releases.md](verifying-releases.md).
 
-An archive holds only the `whatsapp-mcp` server. It has no backup launcher, so setup skips the hourly backup and says why, and it does not include `ffmpeg` or `whisper.cpp` (`brew install ffmpeg whisper.cpp`).
-
-The binary is not notarized by Apple (the [FAQ](faq.md#why-isnt-the-binary-notarized) explains why), so if macOS has quarantined it, Gatekeeper blocks it the first time it runs. To use an archive:
-
-1. Check it as described in [verifying-releases.md](verifying-releases.md), and go on only if every check passes.
-2. Extract it and put `whatsapp-mcp` where it will stay, in a directory on your `PATH`.
-3. See whether macOS quarantined it. If `xattr <path>/whatsapp-mcp` lists `com.apple.quarantine`, remove the flag:
-
-   ```console
-   xattr -d com.apple.quarantine <path>/whatsapp-mcp
-   ```
-
-   Only do this for a binary that passed step 1. The flag is what makes macOS ask before running an unknown download.
-
-4. Run `whatsapp-mcp setup`. Setup points your clients at the path you ran it from, so if you move the binary later, run setup again.
+They are not the way to run whatsapp-mcp. The binary in an archive is not notarized by Apple, so if you download it with a web browser, macOS Gatekeeper blocks it. The [FAQ](faq.md#why-isnt-the-binary-notarized) explains why it is not notarized. To run whatsapp-mcp, install it with Homebrew, which builds it from source on your Mac so macOS does not quarantine it, or [build it from source](#install-from-source) yourself.
 
 Uninstall
 ---------
@@ -206,7 +192,5 @@ Remove the pieces in this order. Each step undoes one thing setup or the install
      ```
 
      If you set `GOBIN`, remove the two files from that directory instead.
-
-   - From a release archive: delete the `whatsapp-mcp` file you put on your `PATH`.
 
 5. **Revoke the permissions.** In System Settings > Privacy & Security > Full Disk Access, select `whatsapp-mcp-backup` and click **−**. The entry can stay in the list after the launcher file is gone, so remove it even though step 3 deleted the file. Then, only for apps you granted access just for whatsapp-mcp, remove them from Full Disk Access and Accessibility in the same way. Your terminal or another tool may still need them.
