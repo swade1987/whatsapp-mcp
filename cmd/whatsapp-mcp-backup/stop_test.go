@@ -47,11 +47,13 @@ func stateDirIn(t *testing.T, home string) string {
 }
 
 // startLauncher starts the launcher with env added to its environment and returns it, a channel
-// closed when it exits, and the PID of the whatsapp-mcp child it started.
-func startLauncher(t *testing.T, launcher string, env ...string) (cmd *exec.Cmd, done <-chan struct{}, child int) {
+// closed when it exits, and the PID of the whatsapp-mcp child it started. With ownGroup, the launcher
+// leads a new process group, as a command run from a terminal does.
+func startLauncher(t *testing.T, launcher string, ownGroup bool, env ...string) (cmd *exec.Cmd, done <-chan struct{}, child int) {
 	t.Helper()
 	cmd = exec.CommandContext(context.Background(), launcher)
 	cmd.Env = append(os.Environ(), env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: ownGroup}
 	require.NoError(t, cmd.Start())
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
@@ -120,7 +122,7 @@ func TestLauncherKillsABackupThatDoesNotStop(t *testing.T) {
 	state := stateDirIn(t, home)
 	backupFile := filepath.Join(state, "backup.sqlite")
 	holdLock(t, backupFile)
-	cmd, done, child := startLauncher(t, launcher, "HOME="+home)
+	cmd, done, child := startLauncher(t, launcher, false, "HOME="+home)
 	waitForFile(t, backupFile+".lock") // the backup holds its lock and waits for SQLite's
 
 	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
@@ -133,10 +135,10 @@ func TestLauncherKillsABackupThatDoesNotStop(t *testing.T) {
 	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), "the backup lock is still held")
 }
 
-// A backup that stops when asked (here, mid-transcription) gets the signal straight away and the
-// launcher exits with it, well before the kill.
-func TestLauncherPassesSIGTERMToTheBackup(t *testing.T) {
-	launcher := buildLauncher(t)
+// startTranscribing starts the launcher (see startLauncher) on a backup of the test fixture, and
+// returns once the backup is transcribing a voice note with a stub ffmpeg that runs until killed.
+func startTranscribing(t *testing.T, launcher string, ownGroup bool) (cmd *exec.Cmd, done <-chan struct{}, child int) {
+	t.Helper()
 	home := t.TempDir()
 	state := stateDirIn(t, home)
 	require.NoError(t, os.MkdirAll(filepath.Join(state, "models"), 0o700))
@@ -151,7 +153,7 @@ func TestLauncherPassesSIGTERMToTheBackup(t *testing.T) {
 	//nolint:gosec // the stub must be executable
 	require.NoError(t, os.WriteFile(filepath.Join(stubs, "ffmpeg"), []byte("#!/bin/sh\necho $$ > \"$STUB_PID\"; exec sleep 30\n"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(stubs, "whisper-cli"), []byte("#!/bin/sh\nexit 1\n"), 0o700)) //nolint:gosec // as above
-	cmd, done, child := startLauncher(t, launcher, "HOME="+home, "STUB_PID="+pidFile,
+	cmd, done, child = startLauncher(t, launcher, ownGroup, "HOME="+home, "STUB_PID="+pidFile,
 		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
 	waitForFile(t, pidFile)
 	t.Cleanup(func() {
@@ -161,10 +163,28 @@ func TestLauncherPassesSIGTERMToTheBackup(t *testing.T) {
 			}
 		}
 	})
+	return cmd, done, child
+}
+
+// A backup that stops when asked (here, mid-transcription) gets SIGTERM straight away and the
+// launcher exits with it, well before the kill.
+func TestLauncherPassesSIGTERMToTheBackup(t *testing.T) {
+	cmd, done, child := startTranscribing(t, buildLauncher(t), false)
 
 	start := time.Now()
 	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
 	require.Equal(t, 0, exitStatus(t, cmd, done, stopWait), "the backup commits its copy, so the run is ok")
 	require.Less(t, time.Since(start), 3*time.Second, "the launcher waited for the kill instead of passing the signal on")
+	requireGone(t, child)
+}
+
+// A Ctrl-C in a terminal reaches every process in the foreground group, the backup included. The
+// launcher must not pass SIGINT on as well, or the backup would see two signals and exit at once
+// (status 130) instead of stopping cleanly, and it must not die of it either.
+func TestLauncherLeavesCtrlCToTheBackup(t *testing.T) {
+	cmd, done, child := startTranscribing(t, buildLauncher(t), true)
+
+	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)) // the whole group, as a terminal does
+	require.Equal(t, 0, exitStatus(t, cmd, done, stopWait), "one Ctrl-C is a clean stop")
 	requireGone(t, child)
 }

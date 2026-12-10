@@ -20,10 +20,11 @@ import (
 // -ldflags "-X main.target=<path>". It is deliberately not configurable at run time.
 var target string
 
-// stopWait is how long the launcher waits for whatsapp-mcp to exit after passing on a stop signal,
-// before killing it. launchd kills the launcher itself 20 seconds after asking it to stop, so this is
-// shorter: the child is gone before the launcher is.
-const stopWait = 10 * time.Second
+// stopWait is how long the launcher waits for whatsapp-mcp to exit after passing on SIGTERM, before
+// killing it. launchd SIGKILLs the job a few seconds after asking it to stop (measured on macOS: about
+// 8 seconds after `launchctl kickstart -k`, about 5 after `launchctl bootout`), so this is shorter, and
+// the launcher's own kill fires first.
+const stopWait = 4 * time.Second
 
 // replaceAdvice says how to replace a launcher that cannot run its target. A new launcher has no
 // Full Disk Access grant, so the advice includes granting it again.
@@ -32,6 +33,10 @@ const replaceAdvice = "delete this launcher, run `whatsapp-mcp setup` again, and
 // run spawns target with args as a child and returns its exit code. It spawns rather than exec's
 // because the child must inherit this process's Full Disk Access responsibility; exec would
 // replace this process and make whatsapp-mcp itself the responsible, ungranted, process.
+//
+// The child stays in the launcher's process group. Two things keep it from outliving the launcher:
+// the launcher passes SIGTERM on and kills the child after stopWait, and if launchd SIGKILLs the
+// launcher first, launchd kills the job's whole process group, the child included.
 func run(target string, args []string, stdout, stderr io.Writer) int {
 	if target == "" {
 		_, _ = fmt.Fprintln(stderr, "whatsapp-mcp-backup: target not set: this launcher was built without -X main.target, so "+
@@ -43,10 +48,16 @@ func run(target string, args []string, stdout, stderr io.Writer) int {
 			target, replaceAdvice)
 		return 1
 	}
-	// Catch stop signals before starting the child, so none can kill the launcher and orphan it.
+	// Catch signals before starting the child, so none can kill the launcher and orphan it. SIGINT is
+	// caught and dropped, not passed on: Ctrl-C in a terminal already reaches the child through the
+	// shared process group, and a second copy would make the child exit at once instead of cleanly.
+	// It is caught rather than ignored, because an ignored signal stays ignored in the child.
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+	signal.Notify(signals, syscall.SIGTERM)
 	defer signal.Stop(signals)
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 
 	cmd := exec.CommandContext(context.Background(), target, args...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -57,9 +68,9 @@ func run(target string, args []string, stdout, stderr io.Writer) int {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
-	// launchd stops the job by sending SIGTERM to this process only. Pass each stop signal on, and
-	// kill the child if it is still running stopWait after the first, so it never outlives the
-	// launcher holding the backup lock.
+	// launchd stops the job by sending SIGTERM to this process only. Pass each one on, and kill the
+	// child if it is still running stopWait after the first, so it never outlives the launcher
+	// holding the backup lock.
 	var kill <-chan time.Time
 	for {
 		select {
@@ -68,6 +79,7 @@ func run(target string, args []string, stdout, stderr io.Writer) int {
 			if kill == nil {
 				kill = time.After(stopWait)
 			}
+		case <-interrupts:
 		case <-kill:
 			_ = cmd.Process.Kill()
 		case err := <-done:
