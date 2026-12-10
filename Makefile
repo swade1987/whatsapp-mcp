@@ -30,7 +30,7 @@ register:
 
 STATE_DIR = $$HOME/Library/Application Support/whatsapp-mcp
 MODEL = $(STATE_DIR)/models/ggml-large-v3-turbo.bin
-MODEL_URL = https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin
+MODEL_URL = https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin
 
 # The state directory holds transcripts of the user's messages, so it is private (0700) even if it
 # already exists. The model downloads to a .part file and is renamed only once complete, so a

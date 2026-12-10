@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	// ModelURL is where the Whisper model is fetched from: whisper.cpp's large-v3-turbo build on Hugging Face.
-	ModelURL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin"
+	// ModelURL is where the Whisper model is fetched from: whisper.cpp's large-v3-turbo build on Hugging Face,
+	// pinned to a repository commit so a later upload to the repository does not change the file it serves.
+	ModelURL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin"
 	// ModelSHA256 is the SHA-256 of the file at ModelURL, as published in its Git LFS pointer
-	// (https://huggingface.co/ggerganov/whisper.cpp/raw/main/ggml-large-v3-turbo.bin).
+	// at that commit (https://huggingface.co/ggerganov/whisper.cpp/raw/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin).
 	ModelSHA256 = "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
 )
 
