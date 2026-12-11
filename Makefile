@@ -53,3 +53,15 @@ AGENT_LABEL = com.swade1987.whatsapp-mcp.backup
 # Runs the job now, restarting it if it is already running.
 backup-now:
 	launchctl kickstart -k gui/$$(id -u)/$(AGENT_LABEL)
+
+# Builds the documentation site into site/, the way .github/workflows/docs.yml does. The home page is
+# generated from README.md first. Needs Zensical: pip install -r .github/requirements/docs.txt
+docs:
+	python3 .github/scripts/docs-index.py
+	zensical build --clean
+
+# Serves the documentation site at http://localhost:8000 and rebuilds it when a page changes.
+# The home page is generated once, so run this again after editing README.md.
+docs-serve:
+	python3 .github/scripts/docs-index.py
+	zensical serve

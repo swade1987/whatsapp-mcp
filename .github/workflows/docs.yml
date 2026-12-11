@@ -1,0 +1,111 @@
+name: docs
+
+# Builds the documentation site with Zensical from docs/ and README.md (zensical.toml), checks the
+# links on the built site, and on main publishes it to GitHub Pages at
+# https://swade1987.github.io/whatsapp-mcp/.
+#
+# Links between pages, and to headings on them, are checked on every run, and a broken one stops
+# the site from being published. Links to other websites are checked on pull requests and weekly,
+# but never hold back a publish: a site that is down for an hour should not block a docs fix.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # Weekly, so links to other websites that break without any change here are caught too.
+  schedule:
+    - cron: "53 6 * * 1"
+  # Publishes main again without a new commit.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One publish at a time on main; a newer pull request run replaces an older one.
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      PAGES_ROOT: ${{ runner.temp }}/pages
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hash-locked requirements were resolved for Python 3.12; pin it so they stay valid.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Zensical
+        run: |
+          python -m venv "$RUNNER_TEMP/zensical"
+          "$RUNNER_TEMP/zensical/bin/pip" install --require-hashes --no-deps -r .github/requirements/docs.txt
+          echo "$RUNNER_TEMP/zensical/bin" >> "$GITHUB_PATH"
+      # strict = true in zensical.toml fails the build on a link to a missing page or heading.
+      - name: Build the site
+        run: |
+          python .github/scripts/docs-index.py
+          zensical build --clean
+      # GitHub Pages serves the site under /whatsapp-mcp/, and some pages (the 404 page, the
+      # sitemap) link to it that way, so lay the site out the same way for lychee to follow.
+      - name: Lay the site out as GitHub Pages serves it
+        run: |
+          mkdir -p "$PAGES_ROOT"
+          ln -s "$GITHUB_WORKSPACE/site" "$PAGES_ROOT/whatsapp-mcp"
+      - name: Check links between pages
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --offline --include-fragments --index-files index.html --no-progress
+            --root-dir '${{ env.PAGES_ROOT }}'
+            --remap '^https://swade1987\.github\.io/whatsapp-mcp/ file://${{ env.PAGES_ROOT }}/whatsapp-mcp/'
+            site
+      - name: Check links to other websites
+        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: >-
+            --include-fragments --index-files index.html --no-progress --max-retries 3
+            --root-dir '${{ env.PAGES_ROOT }}'
+            --remap '^https://swade1987\.github\.io/whatsapp-mcp/ file://${{ env.PAGES_ROOT }}/whatsapp-mcp/'
+            site
+      - name: Upload the site for GitHub Pages
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    name: deploy
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Publish to GitHub Pages.
+      pages: write
+      # Prove to GitHub Pages that the deployment comes from this workflow.
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

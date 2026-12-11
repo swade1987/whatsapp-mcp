@@ -1,0 +1,111 @@
+# The documentation site, built with Zensical (https://zensical.org) and published to GitHub Pages
+# by .github/workflows/docs.yml. The pages are the Markdown files in docs/, so they read the same on
+# GitHub and on the site. The home page, docs/index.md, is generated from README.md by
+# .github/scripts/docs-index.py. To build and preview the site, see "Documentation site" in
+# CONTRIBUTING.md.
+
+[project]
+site_name = "whatsapp-mcp"
+site_url = "https://swade1987.github.io/whatsapp-mcp/"
+site_description = "An MCP server for macOS that lets your AI assistant read your WhatsApp chats and draft replies, without ever sending a message."
+site_author = "Steve Wade"
+copyright = "whatsapp-mcp is released under the MIT License. It is not affiliated with, endorsed by, or sponsored by WhatsApp or Meta."
+repo_url = "https://github.com/swade1987/whatsapp-mcp"
+repo_name = "swade1987/whatsapp-mcp"
+docs_dir = "docs"
+site_dir = "site"
+# Fail the build on a link to a page or heading that does not exist.
+strict = true
+
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = [
+    "installation.md",
+    "use-cases.md",
+    "configuration.md",
+  ] },
+  { "Using whatsapp-mcp" = [
+    "safety.md",
+    "backup.md",
+    "limitations.md",
+    "troubleshooting.md",
+    "faq.md",
+  ] },
+  { "How it works" = [
+    "architecture.md",
+    "design.md",
+    "verifying-releases.md",
+    "roadmap.md",
+  ] },
+]
+
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+
+[project.theme]
+language = "en"
+# System fonts: the site loads no fonts from Google or anyone else, in keeping with a project that
+# makes no network connections of its own.
+font = false
+features = [
+  "content.code.copy",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[project.theme.icon]
+logo = "lucide/messages-square"
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/swade1987/whatsapp-mcp"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tasklist.custom_checkbox = true

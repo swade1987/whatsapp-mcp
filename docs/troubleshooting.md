@@ -262,4 +262,4 @@ The [bug report form](https://github.com/swade1987/whatsapp-mcp/issues/new?templ
 
 Issues are public. Before you paste anything, remove message text, contact and chat names, and phone numbers. Errors and logs can contain all of them: a drafting error quotes the chat's name, a failed read-back quotes the text in the message box, and your MCP client's log can hold whole tool results, which means message content. Paths in logs and in `launchctl print` output also contain your macOS username. Replace each with a made-up value.
 
-To report a security problem, such as a way around the drafting safeguards, do not open an issue. Follow [SECURITY.md](../SECURITY.md) instead.
+To report a security problem, such as a way around the drafting safeguards, do not open an issue. Follow [SECURITY.md](https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md) instead.
