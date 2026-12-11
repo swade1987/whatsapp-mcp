@@ -8,7 +8,7 @@ on:
       - "**/*.md"
       - ".lychee.toml"
       - ".github/workflows/lychee.yml"
-  # Weekly, so links to external sites that break without any change here are caught too.
+  # Weekly, so links to other websites that break without any change here are caught too.
   schedule:
     - cron: "41 6 * * 1"
   workflow_dispatch:

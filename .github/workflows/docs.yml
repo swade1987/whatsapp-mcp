@@ -6,7 +6,8 @@ name: docs
 #
 # Links between pages, and to headings on them, are checked on every run, and a broken one stops
 # the site from being published. Links to other websites are left to the lychee workflow, which
-# checks every Markdown file, so a site that is down for an hour cannot fail this check.
+# checks every Markdown file, so a site that is down for an hour cannot fail this check. The few
+# links that come only from zensical.toml, such as the link to the repository, are not checked.
 
 on:
   pull_request:
