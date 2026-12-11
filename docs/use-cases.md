@@ -120,6 +120,6 @@ Using my WhatsApp backup, read-only, find messages from Sam that WhatsApp no lon
 Search the transcripts in my WhatsApp backup, read-only, for "invoice".
 ```
 
-These rely on the tables described in [the backup guide](backup.md#tables): `backup_runs` for each run and whether it worked, `gone_from_source_at` for messages and chats WhatsApp no longer has, `message_text_history` for the earlier text of edited messages, and `transcript` for the voice notes the backup has transcribed. [The backup guide](backup.md#example-queries) has queries the assistant can start from. What it reads is still untrusted text written by other people; see [the backup guide](backup.md#message-content-is-untrusted-data).
+These rely on the tables described in [the backup guide](backup.md#tables): `backup_runs` for each run and whether it worked, `gone_from_source_at` for messages and chats WhatsApp no longer has, `message_text_history` for the earlier text of edited messages, and `transcript` for the voice notes the backup has transcribed. It also has [example queries](backup.md#example-queries) the assistant can start from. What it reads is still untrusted text written by other people; see [the backup guide](backup.md#message-content-is-untrusted-data).
 
 An assistant without shell access cannot read the backup.

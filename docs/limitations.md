@@ -1,7 +1,7 @@
 Limitations
 ===========
 
-What whatsapp-mcp cannot do today, and why. If you hit something that is not on this list, check the [FAQ](faq.md) and [troubleshooting](troubleshooting.md), then open an issue.
+What whatsapp-mcp cannot do today, and why. If you hit something that is not on this list, check [the FAQ](faq.md) and [the troubleshooting guide](troubleshooting.md), then open an issue.
 
 Platform
 --------

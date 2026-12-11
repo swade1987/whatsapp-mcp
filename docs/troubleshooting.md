@@ -3,7 +3,7 @@ Troubleshooting
 
 This page lists the errors whatsapp-mcp can show you, what each one means, and how to fix it. Every message below is quoted from the code. Parts in angle brackets, such as `<path>` or `<name>`, stand for values that change from case to case.
 
-If your problem is not here, check [the limitations page](limitations.md), which lists what whatsapp-mcp cannot do by design, and the [FAQ](faq.md). If neither covers it, [collect the details below](#collecting-information-for-a-bug-report) and open a bug report.
+If your problem is not here, check [the limitations page](limitations.md), which lists what whatsapp-mcp cannot do by design, and [the FAQ](faq.md). If neither covers it, [collect the details below](#collecting-information-for-a-bug-report) and open a bug report.
 
 Where errors appear
 -------------------
