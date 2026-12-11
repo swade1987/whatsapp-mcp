@@ -49,7 +49,7 @@ If you want to know more about these guarantees and the code that keeps them, re
 Documentation
 -------------
 
-Every guide below is also on the [documentation website](https://swade1987.github.io/whatsapp-mcp/), with navigation and search.
+The guides below are published together, with navigation and search, at [swade1987.github.io/whatsapp-mcp](https://swade1987.github.io/whatsapp-mcp/).
 
 - If you want to know more about installing, upgrading or uninstalling, read the [installation guide](docs/installation.md).
 - If you want to know more about what to ask your assistant, read the [example prompts](docs/use-cases.md).
