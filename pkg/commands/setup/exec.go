@@ -108,11 +108,17 @@ func hasFullDiskAccess(containerDir string) func() bool {
 // generous because `claude mcp get` starts every configured server to check its health.
 var commandTimeout = 2 * time.Minute
 
+// commandContext returns the context each command runs under: one that ends after commandTimeout.
+// Tests replace it to end the command at a moment they choose.
+var commandContext = func() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), commandTimeout)
+}
+
 // run runs name with args without a shell, in its own process group (see ownProcessGroup), with
 // output going wherever setOutput points it. Ctrl-C does not cancel it, since setup stops between
 // steps instead, but a command that outlives commandTimeout is killed with its whole group.
 func run(dir, name string, args []string, setOutput func(*exec.Cmd)) error {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	ctx, cancel := commandContext()
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
