@@ -31,14 +31,14 @@ Voice note transcription uses Whisper's multilingual `large-v3-turbo` model (`gg
 
 ### Two macOS permissions are needed
 
-Reading needs Full Disk Access and drafting needs Accessibility, both granted to the app that runs your MCP client, because macOS protects WhatsApp's data and other apps' windows. See [configuration.md](configuration.md).
+Reading needs Full Disk Access and drafting needs Accessibility, both granted to the app that runs your MCP client, because macOS protects WhatsApp's data and other apps' windows. See [the configuration guide](configuration.md).
 
 Drafting
 --------
 
 ### No sending, by design
 
-whatsapp-mcp never sends a message; you read every draft and press send yourself. See [safety.md](safety.md).
+whatsapp-mcp never sends a message; you read every draft and press send yourself. See [the safety model](safety.md).
 
 ### WhatsApp needs a window open
 
@@ -121,4 +121,4 @@ The backup records where each media file is and what kind it is, but not the fil
 
 ### The launcher's permission is tied to one file
 
-macOS ties the Full Disk Access grant to the exact launcher file, so if it is rebuilt, moved or replaced, you need to grant it again. See [backup.md](backup.md#the-launcher-and-full-disk-access).
+macOS ties the Full Disk Access grant to the exact launcher file, so if it is rebuilt, moved or replaced, you need to grant it again. See [the backup guide](backup.md#the-launcher-and-full-disk-access).

@@ -1,7 +1,7 @@
 Design decisions
 ================
 
-This page records the main decisions behind whatsapp-mcp, the alternatives that were considered, and why each was turned down. It is for contributors who want to change how the project works and need to know what a change would put at risk. For how the pieces fit, see [architecture.md](architecture.md); for the guarantees, see [safety.md](safety.md).
+This page records the main decisions behind whatsapp-mcp, the alternatives that were considered, and why each was turned down. It is for contributors who want to change how the project works and need to know what a change would put at risk. For how the pieces fit, see [the architecture overview](architecture.md); for the guarantees, see [the safety model](safety.md).
 
 Observations marked *measured* were made against the WhatsApp app for Mac, version 26.x, on macOS 27. A later WhatsApp release can change any of them.
 
@@ -50,7 +50,7 @@ Place drafts through Accessibility, not keystrokes or scripts
 | Copy to the clipboard for you to paste | No: you find the chat | Yes | Yes | No | Yes |
 | Simulated typing and clicking (AppleScript `keystroke`, `CGEventPost`) | Yes | No | Yes | Yes | No |
 
-Synthetic keystrokes go to whichever app has keyboard focus, not to WhatsApp. During early prototyping that is what happened: text meant for WhatsApp was typed into the app in front. That ruled out every approach built on simulated input, and it is why a test now scans the source for those APIs (see [safety.md](safety.md#it-never-sends)).
+Synthetic keystrokes go to whichever app has keyboard focus, not to WhatsApp. During early prototyping that is what happened: text meant for WhatsApp was typed into the app in front. That ruled out every approach built on simulated input, and it is why a test now scans the source for those APIs (see [the safety model](safety.md#it-never-sends)).
 
 Accessibility can do the job in the background. *Measured:* WhatsApp's chat title, message box and chat list each carry a stable Accessibility identifier; the message box's value can be set and read back; pressing a chat-list row opens that chat without bringing WhatsApp forward; and `open -g` with a phone link does the same for one-to-one chats.
 
@@ -66,7 +66,7 @@ Archived chats are a separate screen. *Measured:* pressing the Archived entry re
 Refuse first, draft second
 --------------------------
 
-**Decision:** `draft_message` refuses at the first doubt and explains why, rather than trying to recover. Every check is listed in [safety.md](safety.md#when-drafting-refuses).
+**Decision:** `draft_message` refuses at the first doubt and explains why, rather than trying to recover. Every check is listed in [the safety model](safety.md#when-drafting-refuses).
 
 A refused draft costs you a few seconds: you draft it yourself, or ask again later. A wrong draft costs much more: a reply in the wrong conversation, or your own half-written message overwritten. So the design trades availability for certainty, and each rule traces to a specific hazard:
 
@@ -117,13 +117,13 @@ The launcher spawns rather than `exec`s, because `exec` would replace the launch
 
 The trade-off is that whatever sits at that fixed path gets Full Disk Access on the next hourly run. The same goes for the transcription tools: `whatsapp-mcp backup` runs `ffmpeg` and `whisper-cli` as found on the `PATH` in the job's plist (`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`), and they inherit the grant too. Replacing any of these files needs write access to those locations, which means already running as your user (or as an administrator), so this adds no new attacker. It is still the reason the path is fixed and the launcher accepts no input.
 
-The launcher always runs `whatsapp-mcp backup` with its defaults, so the hourly job cannot be given `--max-transcriptions 0`. To keep it from running ffmpeg and whisper-cli at all, run `whatsapp-mcp setup --skip-model --skip-clients --skip-backup --no-backup-transcription`, which creates a file named `no-backup-transcription` in the state directory: a backup run without `--max-transcriptions` then transcribes nothing. The setting lives in a file rather than in the job's arguments so the launcher can go on accepting no input. See [backup.md](backup.md#voice-note-transcription).
+The launcher always runs `whatsapp-mcp backup` with its defaults, so the hourly job cannot be given `--max-transcriptions 0`. To keep it from running ffmpeg and whisper-cli at all, run `whatsapp-mcp setup --skip-model --skip-clients --skip-backup --no-backup-transcription`, which creates a file named `no-backup-transcription` in the state directory: a backup run without `--max-transcriptions` then transcribes nothing. The setting lives in a file rather than in the job's arguments so the launcher can go on accepting no input. See [the backup guide](backup.md#voice-note-transcription).
 
 The backup's other choices follow from its purpose, which is to keep what WhatsApp might lose:
 
 - **Append-only.** Rows are never deleted, and triggers abort any `DELETE` on the `chats` and `messages` tables. A message WhatsApp loses is kept and marked with when it went missing; an edited message keeps its earlier text.
 - **One transaction per run.** A run that fails part-way writes nothing, so a failure never marks messages as gone.
 - **A local file, not a cloud service.** No chat content leaves the Mac.
-- **No query tool.** The backup is a plain SQLite file with a documented schema ([backup.md](backup.md)), which any SQLite client, or an AI assistant with shell access, can query directly.
+- **No query tool.** The backup is a plain SQLite file with a documented schema ([the backup guide](backup.md)), which any SQLite client, or an AI assistant with shell access, can query directly.
 - **Media is referenced, not copied.** The backup records each media file's path and type. Copying every photo and video would multiply its size.
 - **A LaunchAgent, not a daemon.** WhatsApp's data belongs to your login session, so the job runs in it.

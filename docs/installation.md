@@ -18,9 +18,9 @@ Your assistant cannot use whatsapp-mcp until steps 3 and 5 are done, and every h
 What you need
 -------------
 
-- **A Mac with Apple silicon or Intel, running macOS 13 Ventura or later.** whatsapp-mcp runs only on macOS. Windows: planned, being evaluated. Linux: not currently possible without an unofficial WhatsApp client. See [limitations.md](limitations.md#macos-only).
-- **The WhatsApp app for Mac**, installed, opened and signed in on the same Mac user account, with your chats loaded. whatsapp-mcp reads the database that app keeps on your Mac, so WhatsApp Web and other WhatsApp clients do not work ([limitations.md](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web)).
-- **An MCP client**: an AI assistant app that can use MCP servers. Setup configures Claude Code, Claude Desktop and Cursor for you; [configuration.md](configuration.md#other-mcp-clients) covers others.
+- **A Mac with Apple silicon or Intel, running macOS 13 Ventura or later.** whatsapp-mcp runs only on macOS. Windows: planned, being evaluated. Linux: not currently possible without an unofficial WhatsApp client. See [the limitations page](limitations.md#macos-only).
+- **The WhatsApp app for Mac**, installed, opened and signed in on the same Mac user account, with your chats loaded. whatsapp-mcp reads the database that app keeps on your Mac, so WhatsApp Web and other WhatsApp clients do not work ([the limitations page](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web)).
+- **An MCP client**: an AI assistant app that can use MCP servers. Setup configures Claude Code, Claude Desktop and Cursor for you; [the configuration guide](configuration.md#other-mcp-clients) covers others.
 - **[Homebrew](https://brew.sh)**, to install whatsapp-mcp and the tools it uses to transcribe voice notes. At the time of writing (2026), Homebrew fully supports only Apple silicon Macs running macOS 15 Sequoia or later. On macOS 13 or 14, or on an Intel Mac, Homebrew calls your Mac unsupported: it may still work, but it may have to build `ffmpeg` and `whisper.cpp` from source, which takes much longer. Homebrew's [support tiers](https://docs.brew.sh/Support-Tiers) page has the current list.
 - **Access to System Settings > Privacy & Security on this Mac.** After setup you switch on Full Disk Access and Accessibility for the app that runs your MCP client, and Full Disk Access for the backup launcher. macOS asks for your password or Touch ID when you change these.
 - **About 1.6 GB of free disk space** for the speech recognition model that transcribes voice notes. You can skip it if you do not need voice notes transcribed.
@@ -47,11 +47,11 @@ It runs three steps and prints what each one did:
 
 1. **Transcription model.** Downloads the Whisper model (about 1.6 GB) and checks it. This takes a while on a slow connection. Press Ctrl-C to stop; nothing half-downloaded is left behind, and running setup again starts the download over.
 2. **MCP clients.** Registers whatsapp-mcp with each of Claude Code, Claude Desktop and Cursor that it finds on your Mac, and says which it skipped and why.
-3. **Hourly backup.** Installs a job that copies your chats into a private backup on your Mac every hour. See [backup.md](backup.md).
+3. **Hourly backup.** Installs a job that copies your chats into a private backup on your Mac every hour. See [the backup guide](backup.md).
 
 It ends with a **What to do next** section. When there is something left for you to do, this is a numbered list of the permissions to grant and the apps to restart, named for the clients it set up. Keep it open for the next step.
 
-To leave out a step, add `--skip-model`, `--skip-clients` or `--skip-backup`. To set up only some clients, add `--client` once for each: `claude-code`, `claude-desktop` or `cursor`. [configuration.md](configuration.md#what-setup-configures) lists every option and shows exactly what setup changes in each client's configuration.
+To leave out a step, add `--skip-model`, `--skip-clients` or `--skip-backup`. To set up only some clients, add `--client` once for each: `claude-code`, `claude-desktop` or `cursor`. [The configuration guide](configuration.md#what-setup-configures) lists every option and shows exactly what setup changes in each client's configuration.
 
 Running setup again is safe: it changes nothing that is already set up and does not download the model again, though it does reload the hourly backup job. Rerun it after fixing a failed step, installing another client, or upgrading.
 
@@ -75,7 +75,7 @@ For other clients the steps are the same apart from the app:
 
 With more than one client, setup lists every permission step first and every restart after them. With `--skip-backup`, or on a rerun that keeps the launcher you already granted, there is no launcher step. When setup has nothing new for you to do, the list says so.
 
-[backup.md](backup.md#granting-full-disk-access-to-the-launcher) has more on the launcher, and [configuration.md](configuration.md#macos-permissions) explains why each permission goes where it does.
+[The backup guide](backup.md#granting-full-disk-access-to-the-launcher) has more on the launcher, and [the configuration guide](configuration.md#macos-permissions) explains why each permission goes where it does.
 
 Check that it works
 -------------------
@@ -86,15 +86,15 @@ Make sure WhatsApp is open, then ask your assistant:
 List my most recent WhatsApp chats.
 ```
 
-It should call the `list_chats` tool and show your chats. If your client asks whether to allow the tool, allow it. Once it does, [use-cases.md](use-cases.md) has prompts to try next, from catching up on a chat to drafting a reply.
+It should call the `list_chats` tool and show your chats. If your client asks whether to allow the tool, allow it. Once it does, [the example prompts page](use-cases.md) has prompts to try next, from catching up on a chat to drafting a reply.
 
 If it does not work:
 
 - **The assistant has no WhatsApp tools.** The client has not loaded the server. Check that you restarted the client after setup. In Claude Code, the `/mcp` command shows whether `whatsapp` is connected; `claude mcp get whatsapp` shows how it is registered.
 - **The server fails to start, or the error mentions "operation not permitted".** The app that runs your client is missing Full Disk Access, or was not restarted after you granted it.
-- **Anything else.** [troubleshooting.md](troubleshooting.md) lists each error and its fix.
+- **Anything else.** [The troubleshooting guide](troubleshooting.md) lists each error and its fix.
 
-Drafting needs a WhatsApp window open, and it refuses when you were using WhatsApp in the last few minutes, so test it when you are not typing in WhatsApp. [safety.md](safety.md) explains what drafting can and cannot do. It never sends a message.
+Drafting needs a WhatsApp window open, and it refuses when you were using WhatsApp in the last few minutes, so test it when you are not typing in WhatsApp. [The safety model](safety.md) explains what drafting can and cannot do. It never sends a message.
 
 Upgrading
 ---------
@@ -141,12 +141,12 @@ git pull
 make install
 ```
 
-The backup launcher setup copied into the state directory is never replaced by a reinstall, so it keeps its Full Disk Access grant. It runs `whatsapp-mcp` from your Go bin directory, so if you later switch to Homebrew, see [backup.md](backup.md#the-launcher-and-full-disk-access) to point it at the new path.
+The backup launcher setup copied into the state directory is never replaced by a reinstall, so it keeps its Full Disk Access grant. It runs `whatsapp-mcp` from your Go bin directory, so if you later switch to Homebrew, see [the backup guide](backup.md#the-launcher-and-full-disk-access) to point it at the new path.
 
 Release archives
 ----------------
 
-Each [release](https://github.com/swade1987/whatsapp-mcp/releases) also has an archive for Apple silicon (`darwin-arm64`) and Intel (`darwin-amd64`). The archives exist mainly so that anyone can check exactly what was built and released, as described in [verifying-releases.md](verifying-releases.md).
+Each [release](https://github.com/swade1987/whatsapp-mcp/releases) also has an archive for Apple silicon (`darwin-arm64`) and Intel (`darwin-amd64`). The archives exist mainly so that anyone can check exactly what was built and released, as described in [the release verification guide](verifying-releases.md).
 
 They are not the way to run whatsapp-mcp. The binary in an archive is not notarized by Apple, so if you download it with a web browser, macOS Gatekeeper blocks it. The [FAQ](faq.md#why-isnt-the-binary-notarized) explains why it is not notarized. To run whatsapp-mcp, install it with Homebrew, which builds it from source on your Mac so macOS does not quarantine it, or [build it from source](#install-from-source) yourself.
 
@@ -179,7 +179,7 @@ Remove the pieces in this order. Each step undoes one thing setup or the install
 
 3. **Delete whatsapp-mcp's state directory.** It holds your backup, the voice note transcripts, the model, the backup log and the backup launcher.
 
-   This deletes your WhatsApp backup and every transcript, and cannot be undone. To keep the backup, first copy `backup.sqlite` somewhere private, as described in [backup.md](backup.md#what-the-backup-is-for).
+   This deletes your WhatsApp backup and every transcript, and cannot be undone. To keep the backup, first copy `backup.sqlite` somewhere private, as described in [the backup guide](backup.md#what-the-backup-is-for).
 
    ```console
    rm -rf ~/Library/Application\ Support/whatsapp-mcp
