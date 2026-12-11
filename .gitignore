@@ -3,3 +3,6 @@ dist/
 public/
 .env*
 *.key
+site/
+docs/index.md
+.venv/

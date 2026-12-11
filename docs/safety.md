@@ -139,4 +139,4 @@ So:
 - Keep your client's per-tool approval prompts switched on, and read what a tool call will do before you approve it.
 - Read drafts before you send them, and be wary of an assistant that suggests acting on something a message asked for.
 
-If you find a way around any of these protections, please report it privately as described in [SECURITY.md](../SECURITY.md).
+If you find a way around any of these protections, please report it privately as described in [SECURITY.md](https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md).
