@@ -161,9 +161,19 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=true
 
+  # Skips the Go check below on a pull request that changes only documentation (changes.yml).
+  changes:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   release-snapshot:
     name: release-snapshot
-    if: github.event_name == 'pull_request'
+    needs: changes
+    # Runs on pull requests, unless changes found only documentation; it still runs if changes failed.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.docs-only != 'true' }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
