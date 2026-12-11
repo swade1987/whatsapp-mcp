@@ -144,22 +144,81 @@ func TestCommandsTimeOut(t *testing.T) {
 	old := commandTimeout
 	commandTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { commandTimeout = old })
+	hung := script(t, `exec sleep 30`)
+
+	start := time.Now()
+	_, _, err := execRunner()(t.TempDir(), hung)
+	require.ErrorContains(t, err, "did not finish within 200ms")
+	require.Less(t, time.Since(start), 5*time.Second)
+
+	start = time.Now()
+	require.ErrorContains(t, commandFunc(hung)(), "did not finish within 200ms")
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
+// deadline is a context whose deadline passes when the test calls expire, rather than at a set time.
+type deadline struct {
+	context.Context
+	done chan struct{}
+}
+
+func (d *deadline) Done() <-chan struct{} { return d.done }
+
+func (d *deadline) Err() error {
+	select {
+	case <-d.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (d *deadline) expire() { close(d.done) }
+
+// TestCommandsTimeOutKillTheGroup ends a command only once its grandchild is running, so the check
+// that the grandchild is killed does not depend on how fast the command starts.
+func TestCommandsTimeOutKillTheGroup(t *testing.T) {
+	old := commandTimeout
+	commandTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { commandTimeout = old })
 	// The child sleeps in a grandchild that holds stdout open, as a hung claude helper might. It
 	// writes the grandchild's PID to the file named by its first argument.
 	hung := script(t, `sleep 30 & echo $! > "$1"; wait`)
 
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	start := time.Now()
-	_, _, err := execRunner()(t.TempDir(), hung, pidFile)
-	require.ErrorContains(t, err, "did not finish within 200ms")
-	require.Less(t, time.Since(start), 5*time.Second)
-	requireGone(t, pidFile)
+	for name, run := range map[string]func(pidFile string) error{
+		"execRunner": func(pidFile string) error {
+			_, _, err := execRunner()(t.TempDir(), hung, pidFile)
+			return err
+		},
+		"commandFunc": func(pidFile string) error { return commandFunc(hung)(pidFile) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := &deadline{Context: context.Background(), done: make(chan struct{})}
+			oldCtx := commandContext
+			commandContext = func() (context.Context, context.CancelFunc) { return d, func() {} }
+			t.Cleanup(func() { commandContext = oldCtx })
 
-	pidFile = filepath.Join(t.TempDir(), "pid")
-	start = time.Now()
-	require.ErrorContains(t, commandFunc(hung)(pidFile), "did not finish within 200ms")
-	require.Less(t, time.Since(start), 5*time.Second)
-	requireGone(t, pidFile)
+			pidFile := filepath.Join(t.TempDir(), "pid")
+			errc := make(chan error, 1)
+			go func() { errc <- run(pidFile) }()
+			written := func() bool { b, err := os.ReadFile(pidFile); return err == nil && strings.HasSuffix(string(b), "\n") }
+			if !assert.Eventually(t, written, 10*time.Second, 10*time.Millisecond, "the command never wrote its grandchild's PID") {
+				d.expire()
+				t.Fatal(<-errc)
+			}
+
+			start := time.Now()
+			d.expire()
+			select {
+			case err := <-errc:
+				require.ErrorContains(t, err, "did not finish within 200ms")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command was not stopped when its deadline passed")
+			}
+			require.Less(t, time.Since(start), 5*time.Second)
+			requireGone(t, pidFile)
+		})
+	}
 }
 
 // requireGone fails unless the process whose PID is in pidFile has exited: the timeout must kill
