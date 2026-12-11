@@ -48,3 +48,8 @@ jobs:
             ISC,
             CC-BY-4.0,
             LicenseRef-scancode-google-patent-license-golang
+          # Packages allowed under a licence that is not on the list above, each with its reason.
+          # pathspec is MPL-2.0. It is a dependency of Zensical, which builds the documentation site
+          # in CI (.github/requirements/docs.txt); it is never part of whatsapp-mcp's binaries.
+          allow-dependencies-licenses: >-
+            pkg:pypi/pathspec
