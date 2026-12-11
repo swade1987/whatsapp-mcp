@@ -5,17 +5,15 @@ name: docs
 # https://swade1987.github.io/whatsapp-mcp/.
 #
 # Links between pages, and to headings on them, are checked on every run, and a broken one stops
-# the site from being published. Links to other websites are checked on pull requests and weekly,
-# but never hold back a publish: a site that is down for an hour should not block a docs fix.
+# the site from being published. Links to other websites are left to the lychee workflow, which
+# checks every Markdown file, so a site that is down for an hour cannot fail this check. The few
+# links that come only from zensical.toml, such as the link to the repository, are not checked.
 
 on:
   pull_request:
   push:
     branches:
       - main
-  # Weekly, so links to other websites that break without any change here are caught too.
-  schedule:
-    - cron: "53 6 * * 1"
   # Publishes main again without a new commit.
   workflow_dispatch:
 
@@ -69,15 +67,6 @@ jobs:
         with:
           args: >-
             --offline --include-fragments --index-files index.html --no-progress
-            --root-dir '${{ env.PAGES_ROOT }}'
-            --remap '^https://swade1987\.github\.io/whatsapp-mcp/ file://${{ env.PAGES_ROOT }}/whatsapp-mcp/'
-            site
-      - name: Check links to other websites
-        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
-        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
-        with:
-          args: >-
-            --include-fragments --index-files index.html --no-progress --max-retries 3
             --root-dir '${{ env.PAGES_ROOT }}'
             --remap '^https://swade1987\.github\.io/whatsapp-mcp/ file://${{ env.PAGES_ROOT }}/whatsapp-mcp/'
             site
