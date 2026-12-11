@@ -63,3 +63,5 @@ Because whatsapp-mcp could not be sure the draft would land in the right, empty 
 ### How do I uninstall it?
 
 Follow [the installation guide](installation.md#uninstall).
+
+<!-- Test change for #131: this pull request is closed without merging. -->
