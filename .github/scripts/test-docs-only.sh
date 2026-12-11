@@ -22,6 +22,14 @@ expect true README.md docs/faq.md CONTRIBUTING.md
 expect true zensical.toml .github/requirements/docs.txt .github/scripts/docs-index.py
 expect true .github/workflows/docs.yml .github/ISSUE_TEMPLATE/bug_report.yml
 expect false docs/installation.md
+expect false docs/zz/zz.go
+expect false docs/zz/zz.c
+expect false docs/go.mod
+expect false docs/faq.md docs/zz/zz.h
+expect false pkg/commands/setup/notes.md
+expect false cmd/whatsapp-mcp/README.md
+expect false internal/testdata/golden.md
+expect false .github/ISSUE_TEMPLATE/script.sh
 expect false docs/faq.md go.mod
 expect false main.go
 expect false .goreleaser.yml

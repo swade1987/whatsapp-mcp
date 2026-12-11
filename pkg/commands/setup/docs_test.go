@@ -13,7 +13,9 @@ import (
 const docLauncher = "/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup"
 
 // TestInstallationGuideMatchesNextSteps keeps the guide's permission steps in the same words and order
-// as the "What to do next" list setup prints, so a reader can follow either one.
+// as the "What to do next" list setup prints, so a reader can follow either one. Keep the guide's
+// repository path (docs/installation.md) in the ReadFile call: .github/scripts/docs-only.sh finds it
+// there, so a pull request that edits the guide still runs this test.
 func TestInstallationGuideMatchesNextSteps(t *testing.T) {
 	data, err := os.ReadFile("../../../docs/installation.md")
 	require.NoError(t, err)
