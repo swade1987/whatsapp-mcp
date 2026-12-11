@@ -5,6 +5,7 @@ whatsapp-mcp
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/swade1987/whatsapp-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/swade1987/whatsapp-mcp)
 [![Latest release](https://img.shields.io/github/v/release/swade1987/whatsapp-mcp)](https://github.com/swade1987/whatsapp-mcp/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/swade1987/whatsapp-mcp)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-website-blue)](https://swade1987.github.io/whatsapp-mcp/)
 
 whatsapp-mcp is an [MCP](https://modelcontextprotocol.io) server for macOS that lets your AI assistant work with your WhatsApp chats. It reads the database the WhatsApp app for Mac keeps on your Mac, read-only, so your assistant can list your chats, read them, search your messages and find contacts. Voice notes are transcribed on your Mac with whisper.cpp. When you want a reply, your assistant can place a draft in the chat's message box, and you read it and press send yourself. whatsapp-mcp never sends a message.
 
@@ -47,6 +48,8 @@ If you want to know more about these guarantees and the code that keeps them, re
 
 Documentation
 -------------
+
+Every guide below is also on the [documentation website](https://swade1987.github.io/whatsapp-mcp/), with navigation and search.
 
 - If you want to know more about installing, upgrading or uninstalling, read the [installation guide](docs/installation.md).
 - If you want to know more about what to ask your assistant, read the [example prompts](docs/use-cases.md).

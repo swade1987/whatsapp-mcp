@@ -84,7 +84,7 @@ With `-v`, live tests print real chat names and message text. Do not paste their
 Documentation site
 ------------------
 
-The pages in `docs/` are also published as a website, built with [Zensical](https://zensical.org). There is one copy of every page: edit the Markdown in `docs/`, and the site's home page comes from `README.md`. Link between pages with relative paths such as `safety.md#it-never-sends`, so a link works both on GitHub and on the site. Link to a file outside `docs/` with its full GitHub URL, because the site holds only the pages in `docs/`.
+The pages in `docs/` are also published as a website, https://swade1987.github.io/whatsapp-mcp/, built with [Zensical](https://zensical.org). There is one copy of every page: edit the Markdown in `docs/`, and the site's home page comes from `README.md`. Link between pages with relative paths such as `safety.md#it-never-sends`, so a link works both on GitHub and on the site. Link to a file outside `docs/` with its full GitHub URL, because the site holds only the pages in `docs/`.
 
 To preview the site, install Zensical once and serve it:
 
