@@ -1,3 +1,7 @@
+# Hash-pinned Zensical for the docs CI job (.github/workflows/docs.yml).
+# Regenerate after editing docs.in:
+#   uv pip compile .github/requirements/docs.in --generate-hashes --python-version 3.12 \
+#     --python-platform x86_64-unknown-linux-gnu --no-header -o .github/requirements/docs.txt
 click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37 \
     --hash=sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4
