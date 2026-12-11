@@ -1,0 +1,63 @@
+name: changes
+
+# Works out whether a pull request changes only documentation (.github/scripts/docs-only.sh), so the
+# Go checks can skip on it: test (ci.yml), golangci-lint, release-snapshot (release.yml) and codeql.
+# Each of those workflows calls this one and skips its macOS job when docs-only is 'true'.
+#
+# test, golangci-lint and release-snapshot are required checks, so they cannot use a `paths` filter:
+# a workflow skipped by one leaves its required checks pending and the pull request cannot merge. A
+# job skipped by its `if` reports success instead. If this workflow fails, docs-only is not 'true',
+# and the callers run their Go checks.
+
+on:
+  workflow_call:
+    outputs:
+      docs-only:
+        description: "'true' when every file the pull request changes is documentation"
+        value: ${{ jobs.changes.outputs.docs-only }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: docs-only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # List the files the pull request changes.
+      pull-requests: read
+    outputs:
+      docs-only: ${{ steps.check.outputs.docs-only }}
+    steps:
+      - name: Harden the runner (audit outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the docs-only rules
+        run: .github/scripts/test-docs-only.sh
+      - name: Check the files the pull request changes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          # One line per file: its name, a tab, and its old name if the pull request renames it.
+          gh api --paginate "repos/${REPO}/pulls/${PR}/files" \
+            --jq '.[] | "\(.filename)\t\(.previous_filename // "")"' > "$RUNNER_TEMP/files"
+          # The API lists at most 3000 files. If it listed fewer than the pull request changes, the
+          # answer would rest on part of the list, so run the Go checks.
+          listed=$(wc -l < "$RUNNER_TEMP/files")
+          if [ "$listed" -ne "$CHANGED" ]; then
+            echo "listed $listed of $CHANGED changed files, so the Go checks run" >&2
+            docs_only=false
+          else
+            docs_only=$(tr '\t' '\n' < "$RUNNER_TEMP/files" | .github/scripts/docs-only.sh)
+          fi
+          echo "docs-only=$docs_only" | tee -a "$GITHUB_OUTPUT"

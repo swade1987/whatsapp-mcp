@@ -41,10 +41,20 @@ jobs:
           case "$private" in true|false) ;; *) echo "unexpected visibility: $private" >&2; exit 1 ;; esac
           echo "private=$private" | tee -a "$GITHUB_OUTPUT"
 
+  # Skips the Go check below on a pull request that changes only documentation (changes.yml).
+  changes:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   analyze:
     name: codeql
-    needs: visibility
-    if: needs.visibility.outputs.private == 'false'
+    needs: [visibility, changes]
+    # Runs while public, unless changes found only documentation; it still runs when changes was
+    # skipped (pushes, the weekly run) or failed.
+    if: ${{ !cancelled() && needs.visibility.outputs.private == 'false' && needs.changes.outputs.docs-only != 'true' }}
     # macOS: pkg/draft/ax uses cgo against the ApplicationServices and CoreFoundation frameworks,
     # which only exist on macOS, so the code cannot be built for analysis anywhere else.
     runs-on: macos-latest

@@ -96,6 +96,8 @@ PATH="$PWD/.venv/bin:$PATH" make docs-serve
 
 The `docs` check builds the site on every pull request and fails on a link to a page or heading that does not exist. A push to `main` publishes the site.
 
+A pull request that changes only documentation skips the Go checks (`test`, `golangci-lint`, `release-snapshot` and `codeql`), which show as skipped and still let it merge. [`docs-only.sh`](.github/scripts/docs-only.sh) decides which files count as documentation. A page that a Go test reads, such as `docs/installation.md`, does not count.
+
 Commits
 -------
 

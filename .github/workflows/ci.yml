@@ -11,8 +11,19 @@ permissions:
   contents: read
 
 jobs:
+  # Skips the Go check below on a pull request that changes only documentation (changes.yml).
+  changes:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
   test:
     name: test
+    needs: changes
+    # Runs unless changes found only documentation, including when changes was skipped or failed.
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     # macOS: the draft code uses the macOS Accessibility API through cgo.
     runs-on: macos-latest
     timeout-minutes: 15
