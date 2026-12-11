@@ -3,7 +3,7 @@ Architecture
 
 whatsapp-mcp is one Go binary for macOS with commands such as `serve` and `backup`. `whatsapp-mcp serve` is the MCP server your MCP client starts and talks to over stdin and stdout. `whatsapp-mcp backup` copies WhatsApp's messages into a private database, and an hourly launchd job runs it through a small launcher program. This page shows how the pieces fit, what `draft_message` checks before it touches WhatsApp, and where each file lives on disk.
 
-For the reasoning behind these choices, see [design.md](design.md). For the guarantees they add up to, see [safety.md](safety.md).
+For the reasoning behind these choices, see [the design decisions page](design.md). For the guarantees they add up to, see [the safety model](safety.md).
 
 Components
 ----------
@@ -165,12 +165,12 @@ A few things the diagram compresses:
 - **The lock is a file lock** (`flock`) on `draft.lock` in the state directory, so it serialises drafts across every `serve` process on your Mac, not only within one. Each MCP client session usually starts its own server process, and two drafts at once would race the single WhatsApp window.
 - **The frontmost app is read from LaunchServices** (`/usr/bin/lsappinfo`) in a fresh process each time. If it cannot be determined, the code treats it as possibly WhatsApp. Idle time is `HIDIdleTime` from `/usr/sbin/ioreg`, which counts keyboard and mouse input to the whole Mac.
 - **Names are compared exactly**, after stripping the invisible left-to-right and right-to-left marks WhatsApp puts in some labels and the surrounding spaces.
-- **The link is `open -g`**, which opens the chat without bringing WhatsApp forward. It only works for one-to-one chats with a known phone number. Everything else is opened by pressing its row in the chat list, which only exposes the rows currently on screen, so drafting scrolls the list to bring a row into view. See [limitations.md](limitations.md#chats-far-down-the-chat-list).
+- **The link is `open -g`**, which opens the chat without bringing WhatsApp forward. It only works for one-to-one chats with a known phone number. Everything else is opened by pressing its row in the chat list, which only exposes the rows currently on screen, so drafting scrolls the list to bring a row into view. See [the limitations page](limitations.md#chats-far-down-the-chat-list).
 
 Backup data flow
 ----------------
 
-The backup runs outside the MCP server. It needs no MCP client and does not touch the WhatsApp app, only its database. The full reference is [backup.md](backup.md).
+The backup runs outside the MCP server. It needs no MCP client and does not touch the WhatsApp app, only its database. The full reference is [the backup guide](backup.md).
 
 ```mermaid
 flowchart TD

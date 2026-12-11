@@ -3,7 +3,7 @@ Configuration and permissions
 
 This page explains how whatsapp-mcp is connected to your MCP client, which macOS permissions it needs and which app they belong to, the options `whatsapp-mcp serve` takes, and where whatsapp-mcp keeps its files.
 
-Most people never need to edit anything by hand: `whatsapp-mcp setup` does the configuration for you, as described in [installation.md](installation.md). Read on if you want to know exactly what it changed, if you use a client setup does not know about, or if something does not work.
+Most people never need to edit anything by hand: `whatsapp-mcp setup` does the configuration for you, as described in [the installation guide](installation.md). Read on if you want to know exactly what it changed, if you use a client setup does not know about, or if something does not work.
 
 How a client runs whatsapp-mcp
 ------------------------------
@@ -31,7 +31,7 @@ What setup configures
 
 1. **Transcription model.** Downloads the Whisper model used to transcribe voice notes (about 1.6 GB) into the state directory, and checks its size and SHA-256. A model that is already there is not downloaded again.
 2. **MCP clients.** Registers whatsapp-mcp with Claude Code, Claude Desktop and Cursor, each in the way described in [Setting up each client by hand](#setting-up-each-client-by-hand). Without `--client`, it sets up each client it finds on this Mac and skips the others: Claude Code if the `claude` command is on your `PATH` or in one of the places Claude Code's installers put it (`~/.claude/local/claude` or `~/.local/bin/claude`), Claude Desktop if `Claude.app` is in `/Applications` or `~/Applications`, and Cursor if `Cursor.app` is in either of those folders.
-3. **Hourly backup.** Installs the launchd job that backs up your chats every hour. [backup.md](backup.md#setting-up-the-hourly-job) describes this step. It also says whether backups transcribe voice notes, and applies `--no-backup-transcription` or `--backup-transcription` if you gave one; that part runs even with `--skip-backup`.
+3. **Hourly backup.** Installs the launchd job that backs up your chats every hour. [The backup guide](backup.md#setting-up-the-hourly-job) describes this step. It also says whether backups transcribe voice notes, and applies `--no-backup-transcription` or `--backup-transcription` if you gave one; that part runs even with `--skip-backup`.
 
 A step that fails does not stop the later ones, but setup then exits with an error, and you can run it again once you have fixed the cause. Running it again changes nothing that is already set up, except that it reloads the hourly backup job. It refuses to run as root or with `sudo`, because everything it sets up belongs to your own user account.
 
@@ -41,7 +41,7 @@ A step that fails does not stop the later ones, but setup then exits with an err
 | `--skip-model` | Do not download the model. Voice notes are not transcribed until it is there. |
 | `--skip-clients` | Do not register with any MCP client. |
 | `--skip-backup` | Do not install the hourly backup job. It does not affect `--no-backup-transcription` or `--backup-transcription`. |
-| `--no-backup-transcription` | Stop backups, the hourly job included, transcribing voice notes, by creating `no-backup-transcription` in the state directory. The MCP server still transcribes them. See [backup.md](backup.md#voice-note-transcription). |
+| `--no-backup-transcription` | Stop backups, the hourly job included, transcribing voice notes, by creating `no-backup-transcription` in the state directory. The MCP server still transcribes them. See [the backup guide](backup.md#voice-note-transcription). |
 | `--backup-transcription` | Let backups transcribe voice notes again, by removing that file. Give one of the two, not both; without either, setup leaves the setting as it is and says which way it is set. |
 | `--log-level <level>` | `debug`, `info`, `warn` or `error`. |
 
@@ -120,7 +120,7 @@ Any client that can start a local server over stdio works. Configure it to run y
 
 ### Setting PATH and other environment variables
 
-Voice notes are transcribed with `ffmpeg` and `whisper-cli`, which the server looks for on the `PATH` it was started with. Claude Code starts the server with your terminal's environment, so if `ffmpeg` works in your terminal, it works there too. An app opened from the Dock or Finder may start it with a shorter `PATH` that leaves out Homebrew's directory. If voice notes come back as `unavailable: ffmpeg not found` or `unavailable: whisper-cli not found` (see [troubleshooting.md](troubleshooting.md#unavailable-ffmpeg-not-found-or-unavailable-whisper-cli-not-found)), set `PATH` for the server.
+Voice notes are transcribed with `ffmpeg` and `whisper-cli`, which the server looks for on the `PATH` it was started with. Claude Code starts the server with your terminal's environment, so if `ffmpeg` works in your terminal, it works there too. An app opened from the Dock or Finder may start it with a shorter `PATH` that leaves out Homebrew's directory. If voice notes come back as `unavailable: ffmpeg not found` or `unavailable: whisper-cli not found` (see [the troubleshooting guide](troubleshooting.md#unavailable-ffmpeg-not-found-or-unavailable-whisper-cli-not-found)), set `PATH` for the server.
 
 For Claude Desktop or Cursor, add an `env` object to the entry. Use the directory that `dirname "$(command -v ffmpeg)"` prints in place of `/opt/homebrew/bin`:
 
@@ -152,7 +152,7 @@ macOS permissions
 whatsapp-mcp needs two macOS permissions:
 
 - **Full Disk Access**, to read WhatsApp's database. macOS protects the folder WhatsApp keeps it in, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared`, and every tool needs it, because the server stops at startup if it cannot open the database.
-- **Accessibility**, to place drafts. `draft_message` finds WhatsApp's message box and sets its text through the macOS Accessibility API ([safety.md](safety.md#it-never-sends) lists exactly what it touches). Reading works without it.
+- **Accessibility**, to place drafts. `draft_message` finds WhatsApp's message box and sets its text through the macOS Accessibility API ([the safety model](safety.md#it-never-sends) lists exactly what it touches). Reading works without it.
 
 ### Which app needs them
 
@@ -165,7 +165,7 @@ macOS does not give these permissions to `whatsapp-mcp` itself. When an app star
 | Cursor | Cursor | Cursor |
 | Another MCP client | The app that runs the client | That app's name |
 
-The hourly backup is the exception. A launchd job does not run inside any of these apps, so it gets Full Disk Access of its own, through a small launcher program in the state directory, `whatsapp-mcp-backup`. It does not need Accessibility, because it never drafts. [backup.md](backup.md#granting-full-disk-access-to-the-launcher) walks through that grant, and [design.md](design.md#the-backup-launcher-and-full-disk-access) explains why the launcher exists.
+The hourly backup is the exception. A launchd job does not run inside any of these apps, so it gets Full Disk Access of its own, through a small launcher program in the state directory, `whatsapp-mcp-backup`. It does not need Accessibility, because it never drafts. [The backup guide](backup.md#granting-full-disk-access-to-the-launcher) walks through that grant, and [the design decisions page](design.md#the-backup-launcher-and-full-disk-access) explains why the launcher exists.
 
 Setup's list of next steps names the right app for each client it configured. For Claude Code it also checks the terminal you ran it in and lists a grant only if that terminal is missing one. It cannot check Claude Desktop or Cursor from a terminal, so it lists their grants whenever it added or changed their entry.
 
@@ -184,7 +184,7 @@ After granting either permission, quit the app completely and open it again. An 
 
 ### Undoing the permissions
 
-In each of the two settings panes, select the app and click **−**, or turn its switch off. Only do this for an app you granted just for whatsapp-mcp: your terminal or another tool may need the same permission for other work. For the backup launcher, remove `whatsapp-mcp-backup` from the Full Disk Access list once you have removed the job ([installation.md](installation.md#uninstall)).
+In each of the two settings panes, select the app and click **−**, or turn its switch off. Only do this for an app you granted just for whatsapp-mcp: your terminal or another tool may need the same permission for other work. For the backup launcher, remove `whatsapp-mcp-backup` from the Full Disk Access list once you have removed the job ([the installation guide](installation.md#uninstall)).
 
 Options for `whatsapp-mcp serve`
 --------------------------------
@@ -199,7 +199,7 @@ The client entries above pass no options, and a standard install needs none. The
 
 Options go after `serve` in the client's arguments, for example `"args": ["serve", "--log-level", "debug"]`, or `-- /opt/homebrew/bin/whatsapp-mcp serve --log-level debug` with `claude mcp add`. When you run setup again, it keeps arguments that start with `serve`. The one exception is a Claude Code entry with extra arguments that runs a different whatsapp-mcp path, for example after you move from `make install` to Homebrew: setup leaves that entry alone and prints the commands to update it by hand. To set `LOGLEVEL` instead, add it like `PATH` in [Setting PATH and other environment variables](#setting-path-and-other-environment-variables).
 
-The server writes its logs to stderr as JSON lines, never to stdout, which carries the MCP protocol. Your client decides where stderr goes. Claude Desktop writes it to `~/Library/Logs/Claude/mcp-server-whatsapp.log`. In Claude Code, the `/mcp` command shows whether the server is connected. [troubleshooting.md](troubleshooting.md#where-errors-appear) explains what to look for.
+The server writes its logs to stderr as JSON lines, never to stdout, which carries the MCP protocol. Your client decides where stderr goes. Claude Desktop writes it to `~/Library/Logs/Claude/mcp-server-whatsapp.log`. In Claude Code, the `/mcp` command shows whether the server is connected. [The troubleshooting guide](troubleshooting.md#where-errors-appear) explains what to look for.
 
 Where state lives
 -----------------
@@ -211,10 +211,10 @@ whatsapp-mcp keeps its own files in one directory, `~/Library/Application Suppor
 | `models/ggml-large-v3-turbo.bin` | setup | The Whisper model, about 1.6 GB. |
 | `transcripts.sqlite` | server and backup | The voice note transcript cache (mode 0600), so each note is transcribed once. |
 | `draft.lock` | server | A lock file that stops two drafts running at once, for example from two client sessions. |
-| `backup.sqlite` | backup | Your backup. See [backup.md](backup.md#where-it-lives). |
+| `backup.sqlite` | backup | Your backup. See [the backup guide](backup.md#where-it-lives). |
 | `backup.sqlite.lock` | backup | A lock file that stops two backups of the same file running at once. It sits beside the backup, wherever `--backup-file` puts it. |
-| `no-backup-transcription` | setup `--no-backup-transcription`, or you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [backup.md](backup.md#voice-note-transcription). |
-| `backup-snapshot.sqlite` | backup | A complete copy of the backup for off-site backup tools, replaced after each run that worked. It sits beside the backup, named after it, wherever `--backup-file` puts it. See [backup.md](backup.md#what-the-backup-is-for). |
+| `no-backup-transcription` | setup `--no-backup-transcription`, or you | Optional. While it exists, the hourly job and any backup run without `--max-transcriptions` transcribe no voice notes. See [the backup guide](backup.md#voice-note-transcription). |
+| `backup-snapshot.sqlite` | backup | A complete copy of the backup for off-site backup tools, replaced after each run that worked. It sits beside the backup, named after it, wherever `--backup-file` puts it. See [the backup guide](backup.md#what-the-backup-is-for). |
 | `backup.log` | backup job | The hourly job's output. |
 | `whatsapp-mcp-backup` | setup | The launcher the hourly job runs, which holds its Full Disk Access grant. |
 
@@ -227,6 +227,6 @@ Outside that directory, whatsapp-mcp changes only these files:
 | `~/.cursor/mcp.json` and its `.bak` | setup | Cursor's configuration and its backup copy. |
 | Claude Code's own configuration | `claude mcp add`, run by setup | Setup changes it only through the `claude` command, never by editing the file. |
 
-WhatsApp's own files are only ever read, never written. [safety.md](safety.md#read-only-access-to-whatsapps-database) explains how.
+WhatsApp's own files are only ever read, never written. [The safety model](safety.md#read-only-access-to-whatsapps-database) explains how.
 
-Deleting `~/Library/Application Support/whatsapp-mcp` deletes your backup and every transcript with it, and cannot be undone. [installation.md](installation.md#uninstall) removes everything in the right order.
+Deleting `~/Library/Application Support/whatsapp-mcp` deletes your backup and every transcript with it, and cannot be undone. [The installation guide](installation.md#uninstall) removes everything in the right order.

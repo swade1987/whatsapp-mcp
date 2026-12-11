@@ -70,7 +70,7 @@ A source scan guards against mistakes, such as a call swapped for another during
 When drafting refuses
 ---------------------
 
-A draft that lands in the wrong chat, overwrites something you typed, or switches chats while you are using WhatsApp is worse than no draft. So `draft_message` checks first and refuses at the first doubt. Each refusal returns an error to your AI assistant that says what you, or it, can do about it. The order of the checks is shown in [architecture.md](architecture.md#draft_message-step-by-step).
+A draft that lands in the wrong chat, overwrites something you typed, or switches chats while you are using WhatsApp is worse than no draft. So `draft_message` checks first and refuses at the first doubt. Each refusal returns an error to your AI assistant that says what you, or it, can do about it. The order of the checks is shown in [the architecture overview](architecture.md#draft_message-step-by-step).
 
 | Rule | Why | What you see |
 |---|---|---|
@@ -88,7 +88,7 @@ A draft that lands in the wrong chat, overwrites something you typed, or switche
 | The chat has a saved, unsent draft, or one that cannot be read | It may be your own text. Opening the chat by link erases a saved draft, and opening it from the list restores the draft into the box, where it could be overwritten. | Asks you to send or clear it, or to open the chat yourself. |
 | The chat currently open in WhatsApp has text in its message box, and the target chat is opened by link | That text may be yours and not yet saved, and the link could erase it. | Asks you to send or clear it first. |
 | Two visible rows in the chat list have the chat's name | Pressing either could open the wrong chat. | Asks you to draft it yourself. |
-| The chat's row is not in the chat list, even after scrolling it | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. Drafting scrolls the list to look for the row, and gives up at the end of the list or after 100 scrolls. See [limitations.md](limitations.md#chats-far-down-the-chat-list). | Asks you to open or pin the chat. |
+| The chat's row is not in the chat list, even after scrolling it | Chats without a phone number can only be opened by pressing their row, and WhatsApp only exposes the rows currently on screen. Drafting scrolls the list to look for the row, and gives up at the end of the list or after 100 scrolls. See [the limitations page](limitations.md#chats-far-down-the-chat-list). | Asks you to open or pin the chat. |
 | You start using WhatsApp while the chat list is being scrolled | Scrolling the list under you would get in your way. While it is still looking for the row, nothing has been pressed, so drafting stops and leaves the list where it is. Once the row has been pressed, only the scroll back stops, and the draft goes ahead. | While looking: asks the assistant to try again in a few minutes. |
 | The chat is archived and the Archived entry is not visible | Its row cannot be reached. | Asks you to open Archived or unarchive the chat. |
 | WhatsApp does not open the chat within 5 seconds | The title never matched, so the open chat may be the wrong one. The message box is not touched. | Asks the assistant to try again, then you to open the chat yourself. |
@@ -102,7 +102,7 @@ Read-only access to WhatsApp's database
 
 `pkg/store` opens `ChatStorage.sqlite` and `ContactsV2.sqlite` with SQLite's `mode=ro`, which makes every write fail at the database layer. `TestOpenIsReadOnly` in `pkg/store/store_test.go` opens a database this way and checks that an `INSERT` fails.
 
-whatsapp-mcp never modifies WhatsApp's data. (SQLite may still touch its own shared-memory index file beside a database in WAL mode when a reader opens it; that file holds no messages.) The backup reads the same way and writes only to its own file, `backup.sqlite`. See [backup.md](backup.md).
+whatsapp-mcp never modifies WhatsApp's data. (SQLite may still touch its own shared-memory index file beside a database in WAL mode when a reader opens it; that file holds no messages.) The backup reads the same way and writes only to its own file, `backup.sqlite`. See [the backup guide](backup.md).
 
 Your data stays on your Mac
 ---------------------------
@@ -139,4 +139,4 @@ So:
 - Keep your client's per-tool approval prompts switched on, and read what a tool call will do before you approve it.
 - Read drafts before you send them, and be wary of an assistant that suggests acting on something a message asked for.
 
-If you find a way around any of these protections, please report it privately as described in [SECURITY.md](https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md).
+If you find a way around any of these protections, please report it privately as described in [the security policy](https://github.com/swade1987/whatsapp-mcp/blob/main/SECURITY.md).
