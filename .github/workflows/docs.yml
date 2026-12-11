@@ -34,8 +34,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      PAGES_ROOT: ${{ runner.temp }}/pages
     steps:
       - name: Harden the runner (audit outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -62,8 +60,10 @@ jobs:
       # sitemap) link to it that way, so lay the site out the same way for lychee to follow.
       - name: Lay the site out as GitHub Pages serves it
         run: |
+          PAGES_ROOT="$RUNNER_TEMP/pages"
           mkdir -p "$PAGES_ROOT"
           ln -s "$GITHUB_WORKSPACE/site" "$PAGES_ROOT/whatsapp-mcp"
+          echo "PAGES_ROOT=$PAGES_ROOT" >> "$GITHUB_ENV"
       - name: Check links between pages
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
