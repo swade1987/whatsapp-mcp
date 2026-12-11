@@ -5,8 +5,8 @@
 #
 # Documentation is matched by what a file is, never by the directory it sits in, because the Go
 # toolchain builds a .go or .c file wherever it is (pkg/draft/bindings_test.go uses docs/zz as its
-# example of code outside pkg/). Markdown inside pkg/, cmd/ or a testdata directory counts as code,
-# as Go code there can embed or read it.
+# example of code outside pkg/). Markdown in a testdata directory, or beside Go files anywhere but
+# the repository root, counts as code, as that Go code can embed or read it.
 #
 # A page named anywhere in the Go code counts as code too: pkg/commands/setup/docs_test.go reads
 # docs/installation.md, so an edit to that page can fail the test job. Name such a page by its
@@ -20,7 +20,7 @@ while IFS= read -r file; do
   [ -n "$file" ] || continue
   any=true
   case "$file" in
-    pkg/* | cmd/* | testdata/* | */testdata/*)
+    testdata/* | */testdata/*)
       echo false
       exit 0
       ;;
@@ -32,6 +32,11 @@ while IFS= read -r file; do
       exit 0
       ;;
   esac
+  dir=$(dirname "$file")
+  if [ "$dir" != . ] && [ -n "$(git ls-files -- ":(glob)$dir/*.go")" ]; then
+    echo false
+    exit 0
+  fi
   if git grep -q -F -e "$file" -- '*.go'; then
     echo false
     exit 0

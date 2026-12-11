@@ -27,8 +27,11 @@ expect false docs/zz/zz.c
 expect false docs/go.mod
 expect false docs/faq.md docs/zz/zz.h
 expect false pkg/commands/setup/notes.md
-expect false cmd/whatsapp-mcp/README.md
+expect false cmd/whatsapp-mcp-backup/README.md
 expect false internal/testdata/golden.md
+expect false launchd/notes.md
+expect false pkg/draft/ax/notes.md
+expect true pkg/README.md
 expect false .github/ISSUE_TEMPLATE/script.sh
 expect false docs/faq.md go.mod
 expect false main.go
