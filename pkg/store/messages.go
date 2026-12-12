@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -45,10 +46,17 @@ type MessageQuery struct {
 	Before, After time.Time
 }
 
-// senderExpr resolves a message's sender in SQL: group member name, then profile push name, then
-// the sender's JID. Direct chats use the chat name (see sender). ZWAMESSAGE.ZPUSHNAME is not used:
-// WhatsApp stores encoded data there, not a name.
-const senderExpr = `COALESCE(NULLIF(gm.ZCONTACTNAME, ''), NULLIF(pn.ZPUSHNAME, ''), gm.ZMEMBERJID, m.ZFROMJID, '')`
+// senderCols selects what a message's sender is resolved from (see senderParts), in that order.
+// ZWAMESSAGE.ZPUSHNAME is not used: WhatsApp stores encoded data there, not a name.
+const senderCols = `COALESCE(gm.ZCONTACTNAME, ''), COALESCE(pn.ZPUSHNAME, ''), COALESCE(gm.ZMEMBERJID, m.ZFROMJID, '')`
+
+// senderParts is what senderCols selects: the group member's contact name, the profile push name,
+// and the sender's JID, which in a group is the member's.
+type senderParts struct {
+	contactName, pushName, jid string
+}
+
+func (p *senderParts) dest() []any { return []any{&p.contactName, &p.pushName, &p.jid} }
 
 // messageFrom joins a message to its chat, group member, push name and media item. The push name is
 // looked up by the group member's JID when there is one, because a group message's ZFROMJID is the
@@ -62,7 +70,7 @@ const messageFrom = `FROM ZWAMESSAGE m
 const messageSelect = `SELECT m.Z_PK, m.ZCHATSESSION, COALESCE(m.ZISFROMME, 0), m.ZMESSAGEDATE, COALESCE(m.ZTEXT, ''),
 	COALESCE(m.ZMESSAGETYPE, 0), COALESCE(mi.ZMEDIALOCALPATH, ''), COALESCE(c.ZSESSIONTYPE, 0),
 	COALESCE(c.ZPARTNERNAME, ''),
-	` + senderExpr + `
+	` + senderCols + `
 	` + messageFrom
 
 // Messages returns the newest q.Limit messages of a chat within the range, oldest first.
@@ -114,23 +122,28 @@ func (s *Store) queryMessages(ctx context.Context, tail string, args ...any) ([]
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
+	names := s.newSenderNamer()
 	var msgs []Message
 	for rows.Next() {
 		var (
-			m                    Message
-			fromMe, msgType      int
-			sessType             int
-			date                 sql.NullFloat64
-			rel, chatName, other string
+			m               Message
+			fromMe, msgType int
+			sessType        int
+			date            sql.NullFloat64
+			rel, chatName   string
+			parts           senderParts
 		)
-		if err := rows.Scan(&m.ID, &m.ChatID, &fromMe, &date, &m.Text, &msgType, &rel, &sessType, &chatName, &other); err != nil {
+		dest := append([]any{&m.ID, &m.ChatID, &fromMe, &date, &m.Text, &msgType, &rel, &sessType, &chatName}, parts.dest()...)
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		m.FromMe = fromMe != 0
 		m.Time = appleTime(date)
 		m.Text = Truncate(m.Text)
 		m.Kind = kind(msgType)
-		m.Sender = sender(m.FromMe, chatType(sessType), chatName, other)
+		if m.Sender, err = names.sender(ctx, m.FromMe, chatType(sessType), chatName, parts); err != nil {
+			return nil, err
+		}
 		if rel != "" {
 			m.MediaPath = filepath.Join(s.dir, "Message", filepath.FromSlash(rel))
 			_, statErr := os.Stat(m.MediaPath)
@@ -141,15 +154,53 @@ func (s *Store) queryMessages(ctx context.Context, tail string, args ...any) ([]
 	return msgs, rows.Err()
 }
 
-func sender(fromMe bool, t ChatType, chatName, resolved string) string {
+// senderNamer resolves message senders, remembering address book lookups for the life of one query.
+type senderNamer struct {
+	contacts *sql.DB
+	saved    map[string]string // JID to address book name, "" when the JID is not a saved contact
+}
+
+func (s *Store) newSenderNamer() *senderNamer {
+	return &senderNamer{contacts: s.contacts, saved: map[string]string{}}
+}
+
+// sender names who sent a message: "me", the chat's name in a direct chat, or else the group
+// member's contact name, the name the sender is saved under in the address book (as WhatsApp shows
+// it), their push name, and finally their JID.
+func (n *senderNamer) sender(ctx context.Context, fromMe bool, t ChatType, chatName string, p senderParts) (string, error) {
 	switch {
 	case fromMe:
-		return "me"
+		return "me", nil
 	case t == TypeDirect && chatName != "":
-		return chatName
-	default:
-		return resolved
+		return chatName, nil
+	case p.contactName != "":
+		return p.contactName, nil
 	}
+	if p.jid != "" {
+		name, err := n.savedName(ctx, p.jid)
+		if err != nil || name != "" {
+			return name, err
+		}
+	}
+	if p.pushName != "" {
+		return p.pushName, nil
+	}
+	return p.jid, nil
+}
+
+func (n *senderNamer) savedName(ctx context.Context, jid string) (string, error) {
+	if name, ok := n.saved[jid]; ok {
+		return name, nil
+	}
+	var name sql.NullString
+	err := n.contacts.QueryRowContext(ctx,
+		`SELECT ZFULLNAME FROM ZWAADDRESSBOOKCONTACT WHERE (ZLID = ? OR ZWHATSAPPID = ?) AND ZFULLNAME <> '' LIMIT 1`,
+		jid, jid).Scan(&name)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	n.saved[jid] = name.String
+	return name.String, nil
 }
 
 func kind(messageType int) string {

@@ -47,6 +47,7 @@ const (
 	// row has no contact name, and ZPUSHNAME holds encoded data rather than a name.
 	MsgGroupMemberPush int64 = 23 // ChatGroup, from a member whose JID has the push name "Grace"
 	MsgGroupMemberJID  int64 = 24 // ChatGroup, from a member with no name anywhere
+	MsgGroupContact    int64 = 25 // ChatGroup, from a saved contact "Bob" whose push name is "Bobby"
 	MsgPinnedLast      int64 = 30 // ChatPinned, date 750000000, text "pinned real"
 	MsgBlobLast        int64 = 31 // ChatBlob, voice note with no text, date 650000000
 	MsgDraftLong       int64 = 32 // ChatDraft, 5,000 character text, date 400000000
@@ -54,7 +55,7 @@ const (
 )
 
 // MessageCount is the number of rows in the fixture's ZWAMESSAGE, across every chat.
-const MessageCount = 14
+const MessageCount = 15
 
 // MemberNoNameJID is the JID of the group member who sent MsgGroupMemberJID.
 const MemberNoNameJID = "888@lid"
@@ -102,10 +103,12 @@ INSERT INTO ZWACHATSESSION VALUES
 INSERT INTO ZWAGROUPMEMBER VALUES
  (1, 2, 'Erin', '447700900010@s.whatsapp.net'),
  (2, 2, '', '777@lid'),
- (3, 2, NULL, '` + MemberNoNameJID + `');
+ (3, 2, NULL, '` + MemberNoNameJID + `'),
+ (4, 2, '', '123@lid');
 INSERT INTO ZWAPROFILEPUSHNAME VALUES
  (1, '447700900011@s.whatsapp.net', 'Frank'),
- (2, '777@lid', 'Grace');
+ (2, '777@lid', 'Grace'),
+ (3, '123@lid', 'Bobby');
 INSERT INTO ZWAMEDIAITEM VALUES
  (1, '` + VoiceFile + `', '` + VoiceTitle + `', ` + VoiceSizeSQL + `),
  (2, '` + MissingFile + `', NULL, NULL);
@@ -119,6 +122,7 @@ INSERT INTO ZWAMESSAGE VALUES
  (21, 0, 0, 2, NULL, NULL, 400, '447700900011@s.whatsapp.net', NULL, 'From Frank', '` + StanzaPrefix + `21'),
  (22, 1, 0, 2, NULL, NULL, 500, NULL, NULL, 'My reply', '` + StanzaPrefix + `22'),
  (23, 0, 0, 2, 2, NULL, 450, '120363400000000001@g.us', 'CAEQAhgDIAQoBTAGOAdAAA==', 'From Grace', '` + StanzaPrefix + `23'),
+ (25, 0, 0, 2, 4, NULL, 470, '120363400000000001@g.us', 'IAA=', 'From Bob', '` + StanzaPrefix + `25'),
  (24, 0, 0, 2, 3, NULL, 460, '120363400000000001@g.us', 'IAA=', 'From nobody named', '` + StanzaPrefix + `24'),
  (30, 0, 0, 9, NULL, NULL, 750000000, '120363400000000009@g.us', NULL, 'pinned real', '` + StanzaPrefix + `30'),
  (31, 0, 3, 10, NULL, NULL, 650000000, '447700900010@s.whatsapp.net', NULL, NULL, '` + StanzaPrefix + `31'),

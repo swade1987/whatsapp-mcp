@@ -114,7 +114,7 @@ func TestMessagesOldestFirstWithSenders(t *testing.T) {
 	s := open(t)
 	msgs, err := s.Messages(context.Background(), storetest.ChatGroup, MessageQuery{})
 	require.NoError(t, err)
-	require.Len(t, msgs, 5)
+	require.Len(t, msgs, 6)
 	require.Equal(t, storetest.MsgGroupNamed, msgs[0].ID)
 	require.Equal(t, "Erin", msgs[0].Sender)
 	require.Equal(t, "Frank", msgs[1].Sender)
@@ -123,8 +123,11 @@ func TestMessagesOldestFirstWithSenders(t *testing.T) {
 	require.Equal(t, "Grace", msgs[2].Sender)
 	require.Equal(t, storetest.MsgGroupMemberJID, msgs[3].ID)
 	require.Equal(t, storetest.MemberNoNameJID, msgs[3].Sender)
-	require.Equal(t, "me", msgs[4].Sender)
-	require.True(t, msgs[4].FromMe)
+	// A saved contact shows under the address book name, as in WhatsApp, ahead of the push name.
+	require.Equal(t, storetest.MsgGroupContact, msgs[4].ID)
+	require.Equal(t, "Bob", msgs[4].Sender)
+	require.Equal(t, "me", msgs[5].Sender)
+	require.True(t, msgs[5].FromMe)
 
 	direct, err := s.Messages(context.Background(), storetest.ChatDirect, MessageQuery{})
 	require.NoError(t, err)
