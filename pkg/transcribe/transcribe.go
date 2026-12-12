@@ -179,7 +179,8 @@ func (t *Transcriber) transcribe(ctx context.Context, audio string) (string, err
 	if _, err := run(ctx, t.cfg.FFmpeg, "-nostdin", "-i", audio, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav); err != nil {
 		return "", fmt.Errorf("ffmpeg: %w", err)
 	}
-	stdout, err := run(ctx, t.cfg.Whisper, "-m", t.cfg.Model, "-f", wav, "-l", "auto", "-nt", "-np")
+	// -mc 0: no previous window's text as the prompt, or one repeated phrase can loop to the end.
+	stdout, err := run(ctx, t.cfg.Whisper, "-m", t.cfg.Model, "-f", wav, "-l", "auto", "-nt", "-np", "-mc", "0")
 	if err != nil {
 		return "", fmt.Errorf("whisper-cli: %w", err)
 	}

@@ -108,6 +108,12 @@ A voice note whose audio WhatsApp has not downloaded comes back as `not_download
 
 `read_chat` transcribes at most five uncached voice notes per call and marks the rest `pending`, so one call cannot run for minutes; read the chat again to continue.
 
+### Transcripts can be wrong, and are kept once made
+
+A transcript is Whisper's best guess and can mishear names or words. Each 30-second window of a note is transcribed on its own, without the previous window's text as a prompt, because that prompt can make one repeated phrase loop to the end of the note. Earlier versions used that prompt, so a transcript one of them made can end in such a loop.
+
+A transcript is cached and reused for as long as the note's audio file is unchanged. To have every note transcribed again on its next read, quit the MCP server and delete `transcripts.sqlite` from the [state directory](configuration.md#where-state-lives); it is recreated empty. The [backup](backup.md) never replaces a transcript it already stored.
+
 ### ffmpeg and whisper-cli must be on your PATH
 
 The server looks for `ffmpeg` and `whisper-cli` on the PATH it was started with; if either is missing, voice notes come back as `unavailable` with the reason.

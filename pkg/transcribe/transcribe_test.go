@@ -28,13 +28,14 @@ func writeScript(t *testing.T, path, body string) {
 }
 
 // newFixture builds fake ffmpeg and whisper-cli scripts; the fake whisper appends a line to a
-// counter file per invocation and prints a transcript naming the wav it was given.
+// counter file per invocation, writes its arguments to an args file, and prints a transcript.
 func newFixture(t *testing.T, maxPerCall int) *fixture {
 	t.Helper()
 	dir := t.TempDir()
 	f := &fixture{t: t, dir: dir, counter: filepath.Join(dir, "calls")}
 	writeScript(t, filepath.Join(dir, "ffmpeg"), `for a; do out="$a"; done; echo wav > "$out"`+"\n")
-	writeScript(t, filepath.Join(dir, "whisper"), fmt.Sprintf("echo x >> %q\nprintf '  hello world \\n\\n'\n", f.counter))
+	writeScript(t, filepath.Join(dir, "whisper"), fmt.Sprintf("echo x >> %q\nprintf '%%s\\n' \"$@\" > %q\nprintf '  hello world \\n\\n'\n",
+		f.counter, filepath.Join(dir, "args")))
 	model := filepath.Join(dir, "model.bin")
 	require.NoError(t, os.WriteFile(model, []byte("m"), 0o600))
 	f.cfg = Config{
@@ -81,6 +82,16 @@ func TestTranscribesOnceThenCaches(t *testing.T) {
 		require.Equal(t, Result{Status: StatusDone, Text: "hello world"}, got[1])
 	}
 	require.Equal(t, 1, f.invocations())
+}
+
+// Without -mc 0, whisper prompts each window with the previous window's text, so one repeated
+// phrase can loop to the end of the note (#140).
+func TestWhisperGetsNoPreviousTextAsContext(t *testing.T) {
+	f := newFixture(t, 5)
+	f.transcriber().Annotate(context.Background(), []store.Message{f.voice(1)})
+	b, err := os.ReadFile(filepath.Join(f.dir, "args"))
+	require.NoError(t, err)
+	require.Contains(t, "\n"+string(b), "\n-mc\n0\n")
 }
 
 func TestCacheSurvivesReopenButNotAChangedFile(t *testing.T) {
