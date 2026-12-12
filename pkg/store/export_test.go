@@ -61,6 +61,8 @@ func TestEachMessageFields(t *testing.T) {
 
 	require.Equal(t, "Erin", recs[storetest.MsgGroupNamed].Sender)
 	require.Equal(t, "Grace", recs[storetest.MsgGroupMemberPush].Sender)
+	// A group message's ZFROMJID is the group; SenderJID is the member who sent it.
+	require.Equal(t, "447700900010@s.whatsapp.net", recs[storetest.MsgGroupNamed].SenderJID)
 	require.Equal(t, "447700900001@s.whatsapp.net", recs[storetest.MsgEpoch].SenderJID)
 	require.Equal(t, time.Unix(978307200, 0).UTC(), recs[storetest.MsgEpoch].Time)
 
