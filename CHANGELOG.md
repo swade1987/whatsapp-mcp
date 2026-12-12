@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.1](https://github.com/swade1987/whatsapp-mcp/compare/v1.0.0...v1.0.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **backup:** record the group member as sender_jid for group messages ([#138](https://github.com/swade1987/whatsapp-mcp/issues/138)) ([f3e8c1f](https://github.com/swade1987/whatsapp-mcp/commit/f3e8c1f087064daf518a40e0358e149a693a32ad))
+* **store:** look up group senders' push names by member JID ([#135](https://github.com/swade1987/whatsapp-mcp/issues/135)) ([a8f74a8](https://github.com/swade1987/whatsapp-mcp/commit/a8f74a8d46fe86d8f46879095c30f66e08e52705))
+* **store:** name group senders from the address book when they are saved contacts ([#139](https://github.com/swade1987/whatsapp-mcp/issues/139)) ([b18b05a](https://github.com/swade1987/whatsapp-mcp/commit/b18b05a6b3d91ff18ee0bc16ed256e046542cf75))
+* **transcribe:** stop a repeated phrase looping to the end of a transcript ([#141](https://github.com/swade1987/whatsapp-mcp/issues/141)) ([45a0903](https://github.com/swade1987/whatsapp-mcp/commit/45a090383aaaf569efefda4d0ebc9cf0361737bc))
+
 ## 1.0.0 (2026-12-10)
 
 
