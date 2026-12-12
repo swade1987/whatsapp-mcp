@@ -27,7 +27,7 @@ const exportSelect = `SELECT m.Z_PK, m.ZCHATSESSION, COALESCE(m.ZISFROMME, 0), C
 	COALESCE(m.ZMESSAGETYPE, 0), COALESCE(m.ZTEXT, ''), COALESCE(m.ZSTANZAID, ''),
 	COALESCE(mi.ZMEDIALOCALPATH, ''), COALESCE(mi.ZTITLE, ''), COALESCE(mi.ZFILESIZE, 0),
 	COALESCE(c.ZSESSIONTYPE, 0), COALESCE(c.ZPARTNERNAME, ''),
-	` + senderExpr + `
+	` + senderCols + `
 	` + messageFrom + ` ORDER BY m.Z_PK`
 
 // EachMessage streams every message, in every session including status and broadcast, to fn in
@@ -38,8 +38,9 @@ func (s *Store) EachMessage(ctx context.Context, fn func(Record) error) error {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
+	names := s.newSenderNamer()
 	for rows.Next() {
-		r, err := s.scanRecord(rows)
+		r, err := s.scanRecord(ctx, rows, names)
 		if err != nil {
 			return err
 		}
@@ -50,21 +51,26 @@ func (s *Store) EachMessage(ctx context.Context, fn func(Record) error) error {
 	return rows.Err()
 }
 
-func (s *Store) scanRecord(rows *sql.Rows) (Record, error) {
+func (s *Store) scanRecord(ctx context.Context, rows *sql.Rows, names *senderNamer) (Record, error) {
 	var (
-		r                    Record
-		fromMe, sessType     int
-		date                 sql.NullFloat64
-		rel, chatName, other string
+		r                Record
+		fromMe, sessType int
+		date             sql.NullFloat64
+		rel, chatName    string
+		parts            senderParts
 	)
-	if err := rows.Scan(&r.ID, &r.ChatID, &fromMe, &r.SenderJID, &date, &r.MessageType, &r.Text, &r.StanzaID,
-		&rel, &r.MediaTitle, &r.MediaSize, &sessType, &chatName, &other); err != nil {
+	dest := append([]any{&r.ID, &r.ChatID, &fromMe, &r.SenderJID, &date, &r.MessageType, &r.Text, &r.StanzaID,
+		&rel, &r.MediaTitle, &r.MediaSize, &sessType, &chatName}, parts.dest()...)
+	if err := rows.Scan(dest...); err != nil {
 		return Record{}, err
 	}
 	r.FromMe = fromMe != 0
 	r.Time = appleTime(date)
 	r.Kind = kind(r.MessageType)
-	r.Sender = sender(r.FromMe, chatType(sessType), chatName, other)
+	var err error
+	if r.Sender, err = names.sender(ctx, r.FromMe, chatType(sessType), chatName, parts); err != nil {
+		return Record{}, err
+	}
 	if rel != "" {
 		r.MediaPath = filepath.Join(s.dir, "Message", filepath.FromSlash(rel))
 	}
