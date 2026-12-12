@@ -28,7 +28,7 @@ func collect(t *testing.T, s *Store) map[int64]Record {
 
 func TestEachMessageReturnsEveryMessage(t *testing.T) {
 	recs := collect(t, open(t))
-	require.Len(t, recs, 12)
+	require.Len(t, recs, storetest.MessageCount)
 	require.Contains(t, recs, storetest.MsgStatus)
 }
 
@@ -60,6 +60,7 @@ func TestEachMessageFields(t *testing.T) {
 	require.Empty(t, m.SenderJID)
 
 	require.Equal(t, "Erin", recs[storetest.MsgGroupNamed].Sender)
+	require.Equal(t, "Grace", recs[storetest.MsgGroupMemberPush].Sender)
 	require.Equal(t, "447700900001@s.whatsapp.net", recs[storetest.MsgEpoch].SenderJID)
 	require.Equal(t, time.Unix(978307200, 0).UTC(), recs[storetest.MsgEpoch].Time)
 

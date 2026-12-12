@@ -27,7 +27,7 @@ func TestBackupAgainstFixture(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
 	rep, err := Backup(context.Background(), Config{ContainerDir: storetest.Build(t), StateDir: state})
 	require.NoError(t, err)
-	assert.Equal(t, 12, rep.MessagesInSource)
+	assert.Equal(t, storetest.MessageCount, rep.MessagesInSource)
 
 	info, err := os.Stat(filepath.Join(state, "backup.sqlite"))
 	require.NoError(t, err)
@@ -54,7 +54,7 @@ func TestBackupSurvivesTranscriberFailure(t *testing.T) {
 		ContainerDir: storetest.Build(t), StateDir: state, BackupFile: file, MaxTranscriptions: 5,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 12, rep.MessagesInSource)
+	assert.Equal(t, storetest.MessageCount, rep.MessagesInSource)
 }
 
 func TestBackupPermissionErrorIsLoud(t *testing.T) {
