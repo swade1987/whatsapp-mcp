@@ -11,7 +11,7 @@ import (
 type Record struct {
 	ID, ChatID  int64
 	FromMe      bool
-	SenderJID   string    // ZFROMJID, "" if NULL
+	SenderJID   string    // group member's JID in a group, else ZFROMJID; "" if neither is set
 	Sender      string    // same resolution as Message.Sender ("me" when FromMe)
 	Time        time.Time // zero if ZMESSAGEDATE is NULL
 	MessageType int       // raw ZMESSAGETYPE
@@ -23,7 +23,7 @@ type Record struct {
 	MediaSize   int64  // ZWAMEDIAITEM.ZFILESIZE, 0 if NULL
 }
 
-const exportSelect = `SELECT m.Z_PK, m.ZCHATSESSION, COALESCE(m.ZISFROMME, 0), COALESCE(m.ZFROMJID, ''), m.ZMESSAGEDATE,
+const exportSelect = `SELECT m.Z_PK, m.ZCHATSESSION, COALESCE(m.ZISFROMME, 0), COALESCE(gm.ZMEMBERJID, m.ZFROMJID, ''), m.ZMESSAGEDATE,
 	COALESCE(m.ZMESSAGETYPE, 0), COALESCE(m.ZTEXT, ''), COALESCE(m.ZSTANZAID, ''),
 	COALESCE(mi.ZMEDIALOCALPATH, ''), COALESCE(mi.ZTITLE, ''), COALESCE(mi.ZFILESIZE, 0),
 	COALESCE(c.ZSESSIONTYPE, 0), COALESCE(c.ZPARTNERNAME, ''),

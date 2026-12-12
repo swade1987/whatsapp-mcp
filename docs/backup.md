@@ -244,7 +244,7 @@ Names are not unique: a person's status updates are a separate `status` chat wit
 | `message_id` | WhatsApp's message key. Primary key. |
 | `chat_id` | The chat it belongs to. |
 | `from_me` | 1 if you sent it, else 0. |
-| `sender_jid` | The sender's WhatsApp address. Can be NULL, as it is for your own messages. |
+| `sender_jid` | The sender's WhatsApp address: in a group, the member who sent the message, not the group. Can be NULL, as it is for your own messages. |
 | `sender_name` | Who sent it: `me` for your own messages, the chat's name in a direct chat, otherwise the group member's saved or push name, or their WhatsApp address when WhatsApp has no name for them. Never blanked. |
 | `sent_at` | When it was sent. NULL if WhatsApp never gave a time. Never blanked. |
 | `message_type` | WhatsApp's raw message type number. 0 text, 1 image, 2 video, 3 voice note, 7 link, 8 document, 11 gif, 15 sticker, **14 appears to be a deleted (revoked) message**: its text is always empty in WhatsApp, and the backup keeps whatever it stored earlier. Other numbers exist. |
