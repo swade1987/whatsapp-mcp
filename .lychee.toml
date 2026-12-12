@@ -13,4 +13,9 @@ include_fragments = "anchor-only"
 max_retries = 3
 retry_wait_time = 5
 
-exclude = []
+exclude = [
+  # The compare links release-please writes into CHANGELOG.md. The newest one points at a tag that
+  # merging the release pull request creates, so it is always a 404 while that pull request is open.
+  # release-please generates these links from tags it made itself, so nothing is lost by skipping them.
+  '^https://github\.com/swade1987/whatsapp-mcp/compare/',
+]
