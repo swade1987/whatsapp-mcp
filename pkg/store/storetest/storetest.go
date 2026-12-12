@@ -43,11 +43,21 @@ const (
 	MsgGroupNamed int64 = 20 // ChatGroup, from a group member named "Erin"
 	MsgGroupPush  int64 = 21 // ChatGroup, from a JID known only by push name "Frank"
 	MsgFromMe     int64 = 22 // ChatGroup, sent by the user
-	MsgPinnedLast int64 = 30 // ChatPinned, date 750000000, text "pinned real"
-	MsgBlobLast   int64 = 31 // ChatBlob, voice note with no text, date 650000000
-	MsgDraftLong  int64 = 32 // ChatDraft, 5,000 character text, date 400000000
-	MsgStatus     int64 = 40 // ChatStatus, text "status update", date 950000000
+	// Group messages shaped as current WhatsApp stores them: ZFROMJID is the group's JID, the member
+	// row has no contact name, and ZPUSHNAME holds encoded data rather than a name.
+	MsgGroupMemberPush int64 = 23 // ChatGroup, from a member whose JID has the push name "Grace"
+	MsgGroupMemberJID  int64 = 24 // ChatGroup, from a member with no name anywhere
+	MsgPinnedLast      int64 = 30 // ChatPinned, date 750000000, text "pinned real"
+	MsgBlobLast        int64 = 31 // ChatBlob, voice note with no text, date 650000000
+	MsgDraftLong       int64 = 32 // ChatDraft, 5,000 character text, date 400000000
+	MsgStatus          int64 = 40 // ChatStatus, text "status update", date 950000000
 )
+
+// MessageCount is the number of rows in the fixture's ZWAMESSAGE, across every chat.
+const MessageCount = 14
+
+// MemberNoNameJID is the JID of the group member who sent MsgGroupMemberJID.
+const MemberNoNameJID = "888@lid"
 
 // VoiceFile is the media file, relative to the container's Message/ directory.
 const (
@@ -89,8 +99,13 @@ INSERT INTO ZWACHATSESSION VALUES
  (12, 0, 2, 0, 960000000, 'status@broadcast', '', NULL, NULL, NULL),
  (13, 0, 2, 0, 970000000, '1700000000@broadcast', 'to everyone', 'Bob', NULL, NULL),
  (14, 1, 0, 0, 80, '447700900014@s.whatsapp.net', '', 'Dave Smith', NULL, NULL);
-INSERT INTO ZWAGROUPMEMBER VALUES (1, 2, 'Erin', '447700900010@s.whatsapp.net');
-INSERT INTO ZWAPROFILEPUSHNAME VALUES (1, '447700900011@s.whatsapp.net', 'Frank');
+INSERT INTO ZWAGROUPMEMBER VALUES
+ (1, 2, 'Erin', '447700900010@s.whatsapp.net'),
+ (2, 2, '', '777@lid'),
+ (3, 2, NULL, '` + MemberNoNameJID + `');
+INSERT INTO ZWAPROFILEPUSHNAME VALUES
+ (1, '447700900011@s.whatsapp.net', 'Frank'),
+ (2, '777@lid', 'Grace');
 INSERT INTO ZWAMEDIAITEM VALUES
  (1, '` + VoiceFile + `', '` + VoiceTitle + `', ` + VoiceSizeSQL + `),
  (2, '` + MissingFile + `', NULL, NULL);
@@ -103,6 +118,8 @@ INSERT INTO ZWAMESSAGE VALUES
  (20, 0, 0, 2, 1, NULL, 300, '120363400000000001@g.us', NULL, 'Group hello', '` + StanzaPrefix + `20'),
  (21, 0, 0, 2, NULL, NULL, 400, '447700900011@s.whatsapp.net', NULL, 'From Frank', '` + StanzaPrefix + `21'),
  (22, 1, 0, 2, NULL, NULL, 500, NULL, NULL, 'My reply', '` + StanzaPrefix + `22'),
+ (23, 0, 0, 2, 2, NULL, 450, '120363400000000001@g.us', 'CAEQAhgDIAQoBTAGOAdAAA==', 'From Grace', '` + StanzaPrefix + `23'),
+ (24, 0, 0, 2, 3, NULL, 460, '120363400000000001@g.us', 'IAA=', 'From nobody named', '` + StanzaPrefix + `24'),
  (30, 0, 0, 9, NULL, NULL, 750000000, '120363400000000009@g.us', NULL, 'pinned real', '` + StanzaPrefix + `30'),
  (31, 0, 3, 10, NULL, NULL, 650000000, '447700900010@s.whatsapp.net', NULL, NULL, '` + StanzaPrefix + `31'),
  (32, 0, 0, 6, NULL, NULL, 400000000, '447700900006@s.whatsapp.net', NULL,

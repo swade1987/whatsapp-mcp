@@ -46,14 +46,17 @@ type MessageQuery struct {
 }
 
 // senderExpr resolves a message's sender in SQL: group member name, then profile push name, then
-// the message's own push name, then the JID. Direct chats use the chat name (see sender).
-const senderExpr = `COALESCE(NULLIF(gm.ZCONTACTNAME, ''), NULLIF(pn.ZPUSHNAME, ''), NULLIF(m.ZPUSHNAME, ''), m.ZFROMJID, '')`
+// the sender's JID. Direct chats use the chat name (see sender). ZWAMESSAGE.ZPUSHNAME is not used:
+// WhatsApp stores encoded data there, not a name.
+const senderExpr = `COALESCE(NULLIF(gm.ZCONTACTNAME, ''), NULLIF(pn.ZPUSHNAME, ''), gm.ZMEMBERJID, m.ZFROMJID, '')`
 
-// messageFrom joins a message to its chat, group member, push name and media item.
+// messageFrom joins a message to its chat, group member, push name and media item. The push name is
+// looked up by the group member's JID when there is one, because a group message's ZFROMJID is the
+// group's JID.
 const messageFrom = `FROM ZWAMESSAGE m
 	JOIN ZWACHATSESSION c ON c.Z_PK = m.ZCHATSESSION
 	LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
-	LEFT JOIN ZWAPROFILEPUSHNAME pn ON pn.ZJID = m.ZFROMJID
+	LEFT JOIN ZWAPROFILEPUSHNAME pn ON pn.ZJID = COALESCE(gm.ZMEMBERJID, m.ZFROMJID)
 	LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM`
 
 const messageSelect = `SELECT m.Z_PK, m.ZCHATSESSION, COALESCE(m.ZISFROMME, 0), m.ZMESSAGEDATE, COALESCE(m.ZTEXT, ''),

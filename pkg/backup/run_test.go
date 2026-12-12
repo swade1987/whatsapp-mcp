@@ -100,13 +100,13 @@ func TestRunCopiesEverything(t *testing.T) {
 	dir := storetest.Build(t)
 	b := openTemp(t)
 	rep := runOnce(t, b, dir, nil)
-	if rep.MessagesInSource != 12 || rep.MessagesAdded != 12 || rep.ChatsInSource != 14 {
+	if rep.MessagesInSource != storetest.MessageCount || rep.MessagesAdded != storetest.MessageCount || rep.ChatsInSource != 14 {
 		t.Errorf("report = %+v", rep)
 	}
 	if rep.RunID == 0 {
 		t.Error("RunID is 0")
 	}
-	if n := b.count(t, `SELECT count(*) FROM messages WHERE gone_from_source_at IS NULL`); n != 12 {
+	if n := b.count(t, `SELECT count(*) FROM messages WHERE gone_from_source_at IS NULL`); n != storetest.MessageCount {
 		t.Errorf("present messages = %d", n)
 	}
 	if n := b.count(t, `SELECT count(*) FROM chats WHERE gone_from_source_at IS NULL`); n != 14 {
@@ -138,8 +138,8 @@ func checkOneOKRun(t *testing.T, b *Backup) {
 	if n := b.count(t, `SELECT count(*) FROM backup_runs`); n != 1 || status != "ok" || version != "test" {
 		t.Errorf("runs = %d, status %q, version %q", n, status, version)
 	}
-	if n := b.count(t, `SELECT count(*) FROM backup_runs WHERE finished_at IS NOT NULL AND messages_added = 12
-		AND messages_in_source = 12 AND chats_in_source = 14`); n != 1 {
+	if n := b.count(t, `SELECT count(*) FROM backup_runs WHERE finished_at IS NOT NULL AND messages_added = ?
+		AND messages_in_source = ? AND chats_in_source = 14`, storetest.MessageCount, storetest.MessageCount); n != 1 {
 		t.Error("run row counts or finished_at not recorded")
 	}
 }
@@ -159,7 +159,7 @@ func TestSecondRunChangesNothing(t *testing.T) {
 	if rep.MessagesAdded != 0 || rep.MessagesUpdated != 0 || rep.MessagesGone != 0 {
 		t.Errorf("second report = %+v", rep)
 	}
-	if n := b.count(t, `SELECT count(*) FROM messages`); n != 12 {
+	if n := b.count(t, `SELECT count(*) FROM messages`); n != storetest.MessageCount {
 		t.Errorf("messages = %d", n)
 	}
 	if n := b.count(t, `SELECT count(*) FROM messages WHERE updated_at <> ?`, sentinel); n != 0 {
@@ -176,7 +176,7 @@ func TestMessageGoneFromSourceIsKept(t *testing.T) {
 	runOnce(t, b, dir, nil)
 	mutate(t, dir, `DELETE FROM ZWAMESSAGE WHERE Z_PK = ?`, storetest.MsgGroupPush)
 	rep := runOnce(t, b, dir, nil)
-	if rep.MessagesGone != 1 || rep.MessagesInSource != 11 {
+	if rep.MessagesGone != 1 || rep.MessagesInSource != storetest.MessageCount-1 {
 		t.Errorf("report = %+v", rep)
 	}
 	var text string
