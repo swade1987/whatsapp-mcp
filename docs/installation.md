@@ -55,6 +55,22 @@ To leave out a step, add `--skip-model`, `--skip-clients` or `--skip-backup`. To
 
 Running setup again is safe: it changes nothing that is already set up and does not download the model again, though it does reload the hourly backup job. Rerun it after fixing a failed step, installing another client, or upgrading.
 
+### Optional: copy your photos
+
+The hourly backup can also copy each photo WhatsApp has downloaded into a folder per chat, `~/Pictures/WhatsApp` unless you choose another, so you can browse them in Finder. It is off unless you turn it on. To turn it on during your first setup, add `--backup-photos`:
+
+```console
+whatsapp-mcp setup --backup-photos
+```
+
+To turn it on later, add the skip flags so that setup only changes this setting and does not repeat its other steps, such as downloading the model if you left it out the first time:
+
+```console
+whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
+```
+
+Setup prints a line saying whether backups copy photos and where. [The backup guide](backup.md#photos) explains how to choose another folder, how to turn copying off, and what gets copied.
+
 Grant the macOS permissions
 ---------------------------
 
@@ -106,6 +122,8 @@ brew upgrade whatsapp-mcp
 ```
 
 Your clients and the backup job run whatsapp-mcp through Homebrew's `bin` path, which stays the same across upgrades, so nothing needs reconfiguring and the backup launcher keeps its Full Disk Access grant. Restart your MCP client (or start a new Claude Code session) to run the new version.
+
+The first backup after an upgrade updates the backup's format by itself if the new version needs it, so there is nothing to migrate by hand. A feature that is off by default stays off: photo copying, for example, starts only when you [turn it on](#optional-copy-your-photos). See [the backup guide](backup.md#upgrading-an-existing-backup).
 
 Install from source
 -------------------

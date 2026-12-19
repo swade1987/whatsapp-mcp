@@ -219,7 +219,23 @@ whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --p
 
 Setup writes the folder's path into a file named `backup-photos` in the state directory, and every backup run reads it, including the hourly job, whose launcher takes no flags. Running setup with a different `--photos-dir` changes the folder; photos already copied stay in the old one and are not moved. To turn copying off, run the same command with `--no-backup-photos` in place of `--backup-photos`, which deletes that file. Turning it off deletes no photo. Every setup run says whether photos are being copied and where. `--photos-dir` is an error without `--backup-photos`, and setup refuses a folder that is, or is inside, WhatsApp's data folder or the state directory, because the backup never writes there. See [the configuration guide](configuration.md#what-setup-configures) for the options.
 
-If the `backup-photos` file cannot be read, for example because it is empty or does not hold an absolute path, the backup logs `"msg":"backup: photos setting unreadable, copying no photos this run"` and still backs up your messages.
+### Check it is working
+
+Photos are copied on the next backup run. To start one now, see [Running a backup now](#running-a-backup-now), for example `whatsapp-mcp backup` from a terminal that has Full Disk Access; otherwise wait for the hourly run. The first run copies every photo already downloaded, so it can take a while.
+
+Then read the end of the log:
+
+```console
+tail -n 5 ~/Library/Application\ Support/whatsapp-mcp/backup.log
+```
+
+The `"msg":"backup complete"` line has `photos_copied`, the number of photos that run newly copied. It is 0 when there was nothing new to copy, and also when copying is off or the folder was unavailable, so check the log for a warning too. Then open the folder in Finder:
+
+```console
+open ~/Pictures/WhatsApp
+```
+
+If you chose another folder, open that one instead. If no photos appear, or the log has a warning that starts with `backup: photos`, see [the troubleshooting guide](troubleshooting.md#photos-are-not-appearing-in-the-folder). If the `backup-photos` file cannot be read, for example because it is empty or does not hold an absolute path, the backup logs `"msg":"backup: photos setting unreadable, copying no photos this run"` and still backs up your messages.
 
 ### What gets copied
 
@@ -258,7 +274,7 @@ WhatsApp/
 
 ### Upgrading an existing backup
 
-The first run of a version that has this feature adds three columns to an existing backup: `messages.photo_copy_path`, `messages.photo_copied_at` and `backup_runs.photos_copied`, and sets its schema version to 2. This happens whether or not you turn photo copying on. Earlier versions do not notice the change: it opens the upgraded backup without complaint and keeps backing up, but it copies no photos and leaves `photos_copied` NULL for its runs. This version and later refuse a backup whose schema is newer than their own, stopping with `backup database is schema version 3, newer than this build's version 2; update whatsapp-mcp`, so a backup upgraded by a later release cannot be written by this one. Update whatsapp-mcp everywhere that reads the file, so that every run copies photos. For the columns, see [the tables](#tables).
+The first run of a version that has this feature adds three columns to an existing backup: `messages.photo_copy_path`, `messages.photo_copied_at` and `backup_runs.photos_copied`, and sets its schema version to 2. This happens whether or not you turn photo copying on. Earlier versions do not notice the change: they open the upgraded backup without complaint and keep backing up, but they copy no photos and leave `photos_copied` NULL for their runs. This version and later refuse a backup whose schema is newer than their own, stopping with `backup database is schema version 3, newer than this build's version 2; update whatsapp-mcp`, so a backup upgraded by a later release cannot be written by this one. Update whatsapp-mcp everywhere that reads the file, so that every run copies photos. For the columns, see [the tables](#tables).
 
 Nothing is ever deleted
 -----------------------
@@ -389,10 +405,20 @@ ORDER BY m.sent_at DESC
 LIMIT 20;
 ```
 
+Photos copied for each chat, if you have turned on [photo copying](#photos):
+
+```sql
+SELECT c.name, COUNT(*) AS photos
+FROM messages m JOIN chats c USING (chat_id)
+WHERE m.photo_copy_path IS NOT NULL
+GROUP BY c.chat_id
+ORDER BY photos DESC;
+```
+
 The latest runs and whether they worked:
 
 ```sql
-SELECT run_id, started_at, status, messages_added, messages_updated, messages_gone, transcripts_added, error
+SELECT run_id, started_at, status, messages_added, messages_updated, messages_gone, transcripts_added, photos_copied, error
 FROM backup_runs
 ORDER BY run_id DESC
 LIMIT 10;
