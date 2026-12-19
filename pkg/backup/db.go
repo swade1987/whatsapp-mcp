@@ -24,6 +24,8 @@ type Backup struct {
 	path string
 	// photoLoc is the zone photo file names use; nil means time.Local. Tests set it.
 	photoLoc *time.Location
+	// photosDir is where Run copies photos; "" means it copies none.
+	photosDir string
 }
 
 // Open opens, creating if needed, the backup database at path: the directory is 0700, the file 0600,
