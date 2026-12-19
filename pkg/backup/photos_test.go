@@ -272,6 +272,56 @@ func TestCopyPhotosSkipsSymlinkSource(t *testing.T) {
 	}
 }
 
+func logText(e *observer.LoggedEntry) string {
+	all := e.Message
+	for _, f := range e.Context {
+		all += " " + f.Key + " " + f.String
+		if f.Interface != nil {
+			all += " " + fmt.Sprint(f.Interface)
+		}
+	}
+	return all
+}
+
+func TestCopyPhotosWarnsOnceWhenRootUnusable(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
+	b := openTemp(t)
+	addChat(t, b, 1, "Secret Chat", "a@lid")
+	addChat(t, b, 2, "Other Chat", "b@lid")
+	addMedia(t, b, 11, 1, "image", writeSrc(t, "1.jpg", "one"), "2026-12-18T14:03:22Z")
+	addMedia(t, b, 12, 2, "image", writeSrc(t, "2.jpg", "two"), "2026-12-18T14:03:23Z")
+	// A path under a regular file cannot be created, as an unmounted drive's folder cannot.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(blocker, "Pictures")
+	if n := b.copyPhotos(context.Background(), dir); n != 0 {
+		t.Errorf("copied %d", n)
+	}
+	entries := logs.All()
+	if len(entries) != 1 {
+		t.Fatalf("want exactly one warning, got %d: %v", len(entries), entries)
+	}
+	if got := logText(&entries[0]); strings.Contains(got, "Secret") || strings.Contains(got, "Other") || strings.Contains(got, blocker) {
+		t.Errorf("log leaks a path or name: %q", got)
+	}
+	for _, id := range []int64{11, 12} {
+		if copyPath(t, b, id).Valid {
+			t.Errorf("row %d recorded as copied", id)
+		}
+	}
+
+	// The folder becomes available, as when the drive is mounted: the next call copies the rows.
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if n := b.copyPhotos(context.Background(), dir); n != 2 {
+		t.Errorf("after the root became available copied %d, want 2", n)
+	}
+}
+
 func TestCopyPhotosLogsNoChatName(t *testing.T) {
 	core, logs := observer.New(zap.WarnLevel)
 	restore := zap.ReplaceGlobals(zap.New(core))
@@ -292,13 +342,7 @@ func TestCopyPhotosLogsNoChatName(t *testing.T) {
 		t.Fatal("no warning logged, so the check proves nothing")
 	}
 	for _, e := range entries {
-		all := e.Message
-		for _, fld := range e.Context {
-			all += " " + fld.Key + " " + fld.String
-			if fld.Interface != nil {
-				all += " " + fmt.Sprint(fld.Interface)
-			}
-		}
+		all := logText(&e)
 		if strings.Contains(all, "Secret") || strings.Contains(all, dir) {
 			t.Errorf("log leaks a path or name: %q", all)
 		}

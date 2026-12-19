@@ -211,13 +211,13 @@ To turn it on, run:
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 ```
 
-Photos then go to `~/Pictures/WhatsApp`. To choose another folder, add `--photos-dir`, which takes an absolute path or one that starts with `~/`:
+Photos then go to `~/Pictures/WhatsApp`. To choose another folder, add `--photos-dir`, which takes an absolute path, one that starts with `~/`, or a relative path, which is resolved from the directory you run setup in:
 
 ```console
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --photos-dir ~/Pictures/WhatsApp-chats
 ```
 
-Setup writes the folder's path into a file named `backup-photos` in the state directory, and every backup run reads it, including the hourly job, whose launcher takes no flags. Running setup with a different `--photos-dir` changes the folder; photos already copied stay in the old one and are not moved. To turn copying off, run the same command with `--no-backup-photos` in place of `--backup-photos`, which deletes that file. Turning it off deletes no photo. Every setup run says whether photos are being copied and where. `--photos-dir` is an error without `--backup-photos`. See [the configuration guide](configuration.md#what-setup-configures) for the options.
+Setup writes the folder's path into a file named `backup-photos` in the state directory, and every backup run reads it, including the hourly job, whose launcher takes no flags. Running setup with a different `--photos-dir` changes the folder; photos already copied stay in the old one and are not moved. To turn copying off, run the same command with `--no-backup-photos` in place of `--backup-photos`, which deletes that file. Turning it off deletes no photo. Every setup run says whether photos are being copied and where. `--photos-dir` is an error without `--backup-photos`, and setup refuses a folder that is, or is inside, WhatsApp's data folder or the state directory, because the backup never writes there. See [the configuration guide](configuration.md#what-setup-configures) for the options.
 
 If the `backup-photos` file cannot be read, for example because it is empty or does not hold an absolute path, the backup logs `"msg":"backup: photos setting unreadable, copying no photos this run"` and still backs up your messages.
 
@@ -251,13 +251,14 @@ WhatsApp/
 ### Disk space and privacy
 
 - **Disk space.** A copy is a clone, sharing the original's storage so it uses almost no extra space, only when the photos folder is on the same APFS volume as WhatsApp's data. If WhatsApp later deletes the original, the copy becomes the only holder of the data and takes the space then. On a different volume, such as an external drive, or a disk that is not APFS, each photo is a full copy.
+- **A folder that is not there.** If the photos folder is on a drive that is not connected, the run logs one warning and copies nothing, and photos are copied on the first run after it is back.
 - **Permissions.** Photos are saved so only your user can open them (mode 0600) in folders only your user can open (mode 0700). The backup sets the top folder to 0700 each time it handles a photo, even when the folder already existed, so pointing `--photos-dir` at a folder you share with other people removes their access to it.
 - **Do not use a synced folder you did not mean to.** Folders inside `~/Desktop` and `~/Documents` are uploaded to iCloud Drive when "Desktop & Documents Folders" is switched on, which sends your photos off the Mac. Choose a folder outside them if you use that setting.
 - **The photos are outside the backup file.** `backup.sqlite` and `backup-snapshot.sqlite` hold only the paths of the copies, so a tool that backs up those two files does not back up your photos. Add the photos folder to your own backup tool if you want them kept.
 
 ### Upgrading an existing backup
 
-The first run of a version that has this feature adds three columns to an existing backup: `messages.photo_copy_path`, `messages.photo_copied_at` and `backup_runs.photos_copied`, and sets its schema version to 2. This happens whether or not you turn photo copying on. A backup that has been upgraded cannot be opened by an older whatsapp-mcp, which stops with `backup database is schema version 2, newer than this build's version 1; update whatsapp-mcp`. Update whatsapp-mcp everywhere that reads the file. For the columns, see [the tables](#tables).
+The first run of a version that has this feature adds three columns to an existing backup: `messages.photo_copy_path`, `messages.photo_copied_at` and `backup_runs.photos_copied`, and sets its schema version to 2. This happens whether or not you turn photo copying on. A release up to v1.1.0 does not notice the change: it opens the upgraded backup without complaint and keeps backing up, but it copies no photos and leaves `photos_copied` NULL for its runs. Only this version and later refuse a backup whose schema is newer than their own, stopping with `backup database is schema version N, newer than this build's version M; update whatsapp-mcp`, so a backup upgraded by a later release cannot be written by this one. Update whatsapp-mcp everywhere that reads the file, so that every run copies photos. For the columns, see [the tables](#tables).
 
 Nothing is ever deleted
 -----------------------
@@ -342,7 +343,7 @@ One row per run.
 | `chats_in_source`, `messages_in_source` | How many chats and messages WhatsApp had at the time. |
 | `messages_added`, `messages_updated`, `messages_gone` | New rows, rows changed, and rows newly marked `gone_from_source_at`. |
 | `transcripts_added` | Voice transcripts added after the copy. |
-| `photos_copied` | Photos newly copied in this run, after the copy. NULL for runs made before this column existed, and 0 when photo copying is off. |
+| `photos_copied` | Photos newly copied in this run, after the copy. NULL for runs made before this column existed and for failed runs, which never set it, and 0 when photo copying is off. |
 
 A failed run records its error here and exits non-zero; the data already in the backup is untouched. The exceptions are a run that cannot open the backup, or one that cannot write its first `backup_runs` row because another program holds a lock: that failure appears only in `backup.log`. A run that starts while another backup of the same file is still going changes nothing, records nothing, and exits with status 1 and the message `another backup is running`.
 

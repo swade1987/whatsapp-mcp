@@ -112,6 +112,12 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 		zap.L().Warn("backup: list photos to copy", zap.Error(err))
 		return 0
 	}
+	if len(rows) == 0 {
+		return 0
+	}
+	if !prepareRoot(dir) {
+		return 0
+	}
 	loc := b.photoLoc
 	if loc == nil {
 		loc = time.Local
@@ -125,7 +131,7 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 			continue // missing, or a symlink or other non-file that chmod and chtimes would follow
 		}
 		folder := filepath.Join(dir, photoFolder(r.name.String, r.jid.String))
-		if err := ensureDir(dir, folder); err != nil {
+		if err := ensureFolder(folder); err != nil {
 			zap.L().Warn("backup: create photo folder", zap.Int64("message_id", r.id), zap.NamedError("cause", pathFree(err)))
 			continue
 		}
@@ -141,10 +147,7 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 		if fresh {
 			setPhotoTime(&r, dst)
 		}
-		abs, err := filepath.Abs(dst)
-		if err != nil {
-			abs = dst
-		}
+		abs := absPath(dst)
 		if _, err := b.db.ExecContext(ctx, `UPDATE messages SET photo_copy_path = ?, photo_copied_at = ?
 			WHERE message_id = ? AND photo_copy_path IS NULL`, abs, now(), r.id); err != nil {
 			zap.L().Warn("backup: record photo copy", zap.Int64("message_id", r.id), zap.Error(err))
@@ -157,6 +160,13 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 	return copied
 }
 
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
 func setPhotoTime(r *photoRow, dst string) {
 	t, ok := parseSentAt(r.sentAt)
 	if !ok {
@@ -167,14 +177,26 @@ func setPhotoTime(r *photoRow, dst string) {
 	}
 }
 
-func ensureDir(root, folder string) error {
+func ensureFolder(folder string) error {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(root, 0o700); err != nil {
-		return err
-	}
 	return os.Chmod(folder, 0o700)
+}
+
+// prepareRoot creates the photos folder and makes it private, once per run. It returns false, after one
+// warning, when the folder cannot be created (an unmounted drive, say), so the run does not warn per photo and
+// the rows stay for a later run. A folder that exists but cannot be made 0700, as on some network shares,
+// only warns.
+func prepareRoot(dir string) bool {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		zap.L().Warn("backup: photos folder unavailable; no photos copied this run", zap.NamedError("cause", pathFree(err)))
+		return false
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		zap.L().Warn("backup: could not make the photos folder private", zap.NamedError("cause", pathFree(err)))
+	}
+	return true
 }
 
 func (b *Backup) photosToCopy(ctx context.Context) ([]photoRow, error) {

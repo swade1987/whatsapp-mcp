@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,8 @@ func Execute(c *cli.Context) error {
 	if err != nil {
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
 	}
-	photos, photosDir, err := photosChoice(c.Bool("backup-photos"), c.Bool("no-backup-photos"), c.String("photos-dir"), home)
+	photos, photosDir, err := photosChoice(c.Bool("backup-photos"), c.Bool("no-backup-photos"), c.String("photos-dir"), home,
+		[]string{store.DefaultContainerDir(), transcribe.DefaultConfig().StateDir})
 	if err != nil {
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
 	}
@@ -83,8 +85,10 @@ func transcriptionChoice(on, off bool) (Transcription, error) {
 
 // photosChoice turns the --backup-photos, --no-backup-photos and --photos-dir flags into what setup
 // does to photo copying, and the absolute folder to copy into when it turns it on. A leading ~ is
-// the home directory; the default folder is Pictures/WhatsApp there.
-func photosChoice(on, off bool, dir, home string) (Photos, string, error) {
+// the home directory, and a relative path is resolved from the current directory; the default folder is
+// Pictures/WhatsApp in the home directory. A folder that is, or is inside, one of the protected directories
+// (WhatsApp's data and the state directory) is refused, because the backup must never write there.
+func photosChoice(on, off bool, dir, home string, protected []string) (Photos, string, error) {
 	switch {
 	case on && off:
 		return 0, "", errors.New("give --backup-photos or --no-backup-photos, not both")
@@ -107,7 +111,20 @@ func photosChoice(on, off bool, dir, home string) (Photos, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	return PhotosOn, filepath.Clean(abs), nil
+	abs = filepath.Clean(abs)
+	for _, p := range protected {
+		if within(abs, p) {
+			return 0, "", fmt.Errorf("--photos-dir %s is, or is inside, %s, "+
+				"which photos must not be copied into; choose another folder", abs, filepath.Clean(p))
+		}
+	}
+	return PhotosOn, abs, nil
+}
+
+// within reports whether path is dir or inside it, comparing whole path elements so /a/bc is not in /a/b.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // exitError turns Run's error into the command's exit: status 130 and no further message after

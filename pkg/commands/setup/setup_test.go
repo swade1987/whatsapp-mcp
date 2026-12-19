@@ -663,6 +663,7 @@ func TestPhotosChoice(t *testing.T) {
 	home := t.TempDir()
 	abs, err := filepath.Abs("rel")
 	require.NoError(t, err)
+	protected := []string{"/data/wa", "/state/app"}
 	for _, tc := range []struct {
 		name     string
 		on, off  bool
@@ -679,17 +680,26 @@ func TestPhotosChoice(t *testing.T) {
 		{"on with an unclean folder", true, false, "/p/../q//", PhotosOn, "/q"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, path, err := photosChoice(tc.on, tc.off, tc.dir, home)
+			got, path, err := photosChoice(tc.on, tc.off, tc.dir, home, protected)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.wantPath, path)
 		})
 	}
-	_, _, err = photosChoice(true, true, "", home)
+	for _, bad := range []string{"/data/wa", "/data/wa/Media", "/data/wa/../wa/x", "/state/app", "/state/app/photos"} {
+		_, _, err = photosChoice(true, false, bad, home, protected)
+		require.ErrorContains(t, err, "inside", bad)
+	}
+	for _, ok := range []string{"/data/wa2", "/data/w", "/data", "/state/application"} {
+		_, path, err := photosChoice(true, false, ok, home, protected)
+		require.NoError(t, err, ok)
+		require.Equal(t, ok, path)
+	}
+	_, _, err = photosChoice(true, true, "", home, protected)
 	require.ErrorContains(t, err, "not both")
-	_, _, err = photosChoice(false, false, "/p", home)
+	_, _, err = photosChoice(false, false, "/p", home, protected)
 	require.ErrorContains(t, err, "--photos-dir")
-	_, _, err = photosChoice(false, true, "/p", home)
+	_, _, err = photosChoice(false, true, "/p", home, protected)
 	require.ErrorContains(t, err, "--photos-dir")
 }
 

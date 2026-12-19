@@ -57,7 +57,6 @@ func TestRunCopiesPhotosWhenSet(t *testing.T) {
 	}
 
 	off := openTemp(t)
-	offDir := filepath.Join(t.TempDir(), "pics")
 	rep := runOnce(t, off, fixture, nil)
 	if rep.PhotosCopied != 0 {
 		t.Errorf("setting off: PhotosCopied = %d", rep.PhotosCopied)
@@ -65,8 +64,8 @@ func TestRunCopiesPhotosWhenSet(t *testing.T) {
 	if n := off.count(t, `SELECT photos_copied FROM backup_runs WHERE run_id = ?`, rep.RunID); n != 0 {
 		t.Errorf("setting off: photos_copied = %d", n)
 	}
-	if _, err := os.Stat(offDir); !os.IsNotExist(err) {
-		t.Errorf("setting off created %s: %v", offDir, err)
+	if n := off.count(t, `SELECT count(*) FROM messages WHERE photo_copy_path IS NOT NULL`); n != 0 {
+		t.Errorf("setting off: %d rows have a photo copy path", n)
 	}
 
 	on := openTemp(t)
@@ -78,5 +77,8 @@ func TestRunCopiesPhotosWhenSet(t *testing.T) {
 	}
 	if n := on.count(t, `SELECT photos_copied FROM backup_runs WHERE run_id = ?`, rep.RunID); n != 1 {
 		t.Errorf("setting on: photos_copied = %d", n)
+	}
+	if n := on.count(t, `SELECT count(*) FROM messages WHERE photo_copy_path IS NOT NULL`); n != 1 {
+		t.Errorf("setting on: %d rows have a photo copy path, want 1", n)
 	}
 }
