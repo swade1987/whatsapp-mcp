@@ -69,7 +69,7 @@ To turn it on later, add the skip flags so that setup only changes this setting 
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 ```
 
-Setup prints a line saying whether backups copy photos and where. [The backup guide](backup.md#photos) explains how to choose another folder, how to turn copying off, and what gets copied.
+Setup prints a line saying whether backups copy photos and where. Photos are copied by the hourly backup once its launcher has Full Disk Access, which the next section covers. To see the first photos arrive, follow [Check photos are being copied](backup.md#check-photos-are-being-copied). [The backup guide](backup.md#photos) also explains how to choose another folder, how to turn copying off, and what gets copied.
 
 Grant the macOS permissions
 ---------------------------

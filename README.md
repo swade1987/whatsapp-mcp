@@ -31,7 +31,7 @@ brew install swade1987/tap/whatsapp-mcp
 whatsapp-mcp setup
 ```
 
-Setup downloads the speech recognition model (about 1.6 GB), registers whatsapp-mcp with the MCP clients it finds, and installs an hourly backup of your chats. The backup can also copy the photos WhatsApp has downloaded into a folder per chat that you can browse in Finder; that is off until you [turn it on](docs/backup.md#photos). Setup ends with a list of what is left for you to do. Follow every step on it: grant Full Disk Access and Accessibility to the app that runs your MCP client, give the backup launcher Full Disk Access, and restart the app.
+Setup downloads the speech recognition model (about 1.6 GB), registers whatsapp-mcp with the MCP clients it finds, and installs an hourly backup of your chats. Setup ends with a list of what is left for you to do. Follow every step on it: grant Full Disk Access and Accessibility to the app that runs your MCP client, give the backup launcher Full Disk Access, and restart the app. The hourly backup can also copy your WhatsApp photos into a folder per chat on your Mac, where they stay; that is off until you [turn it on](docs/backup.md#photos).
 
 Then ask your assistant about your chats, for example "What has Sam said in WhatsApp today?". For more prompts, from reading voice notes to drafting a reply, read the [example prompts](docs/use-cases.md).
 

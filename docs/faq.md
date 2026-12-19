@@ -60,9 +60,9 @@ Two things depend on how your client runs it. macOS grants Full Disk Access and 
 
 Because whatsapp-mcp could not be sure the draft would land in the right, empty message box without getting in your way, for example because you were using WhatsApp or the chat already had text in it. The error says what to do. Every rule is listed in [the safety model](safety.md#when-drafting-refuses), and common cases are in [the troubleshooting guide](troubleshooting.md).
 
-### Can it save the photos people send me?
+### Can it save my WhatsApp photos?
 
-Yes, if you turn it on. The hourly backup can copy each photo WhatsApp has downloaded to your Mac into a folder per chat, `~/Pictures/WhatsApp` unless you choose another, so you can browse them in Finder. It is off by default, and you turn it on with one setup command. Only photos are copied, not videos, documents or voice notes, and your assistant still cannot see what is in a photo. [The backup guide](backup.md#photos) explains how to turn it on, where the files go and how much disk space they use.
+Yes, if you turn it on. The hourly backup can copy each photo WhatsApp has downloaded to your Mac, the ones you sent as well as the ones you received, into a folder per chat, `~/Pictures/WhatsApp` unless you choose another, so you can browse them in Finder. It is off by default, and you turn it on with one setup command. Only photos are copied, not videos, documents or voice notes, and your assistant still cannot see what is in a photo. A copy stays on your Mac after the message is deleted in WhatsApp, by you, the sender or a disappearing-messages timer, if a backup copied it before then. [The backup guide](backup.md#photos) explains how to turn it on, where the files go and how much disk space they use.
 
 ### How do I uninstall it?
 

@@ -246,7 +246,13 @@ This line in `backup.log`, or a `failed` row in `backup_runs` whose error says `
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 ```
 
-To stop copying photos instead, run the same command with `--no-backup-photos` in place of `--backup-photos`. See [the backup guide](backup.md#photos).
+To stop copying photos instead, run this, without `--photos-dir`:
+
+```console
+whatsapp-mcp setup --skip-model --skip-clients --skip-backup --no-backup-photos
+```
+
+See [the backup guide](backup.md#photos).
 
 ### `"msg":"backup: photos folder unavailable; no photos copied this run"`
 
@@ -254,16 +260,30 @@ To stop copying photos instead, run the same command with `--no-backup-photos` i
 
 **Fix:** connect the drive, or check that you can create the folder yourself. To use another folder, run setup with `--backup-photos --photos-dir <folder>`, as described in [the backup guide](backup.md#photos).
 
+### `"msg":"backup: could not make the photos folder private"`
+
+**What it means:** this is a warning. The backup could not set the photos folder so that only your user can open it (mode 0700), for example because it is on a network share or a drive that does not support that. The `cause` field says why. Copying carries on, but other users of this Mac, or of the share, may be able to open your photos.
+
+**Fix:** if that matters to you, choose a folder on your Mac's own disk with `--backup-photos --photos-dir <folder>`, as described in [the backup guide](backup.md#photos).
+
+### `"msg":"backup: copy photo"` and other warnings about one photo
+
+The others are `backup: create photo folder`, `backup: record photo copy`, `backup: set photo time` and `backup: list photos to copy`.
+
+**What it means:** this is a warning, and nothing is lost. The messages were backed up, and so were the other photos. The `message_id` field says which photo, as a row in the backup's `messages` table, and `cause` or `error` gives the reason. A photo that was not copied or not recorded is tried again on the next run. After `backup: set photo time`, the photo was copied but its modified time was not set to the time it was sent, so it may sort out of order in Finder; it is not retried. `backup: list photos to copy` means the run could not list the photos to copy, so it copied none, and the next run tries again.
+
+**Fix:** usually nothing. If the same photo fails on every run, check the `cause`: a full disk or a folder you cannot write to are the likely reasons. See [the backup guide](backup.md#photos).
+
 ### Photos are not appearing in the folder
 
 Check these in order:
 
 - **Copying is on.** Run `whatsapp-mcp setup --skip-model --skip-clients --skip-backup`. Its output says whether backups copy photos and to which folder. If it says they do not, turn copying on as described in [the backup guide](backup.md#photos).
-- **A backup has run since you turned it on.** Look for `photos_copied` on the latest `"msg":"backup complete"` line in `backup.log`, as described in [Check it is working](backup.md#check-it-is-working).
+- **A backup has run since you turned it on.** Look for `photos_copied` on the latest `"msg":"backup complete"` line in `backup.log`, as described in [Check photos are being copied](backup.md#check-photos-are-being-copied).
 - **WhatsApp has downloaded the photo.** Only photos on this Mac can be copied. Open the photo in WhatsApp once to download it; the next backup copies it.
 - **You did not delete or move it from the folder.** Each photo is copied once. A photo you deleted or moved out of the folder is not copied again.
-- **The drive is connected**, if the folder is on an external or network drive. See the warning above.
-- **You are looking in the right folder.** Photos go to a folder named after the chat, and a chat that was renamed gets a new folder for photos copied after the rename.
+- **The drive is connected**, if the folder is on an external or network drive. See [the folder warning](#msgbackup-photos-folder-unavailable-no-photos-copied-this-run) above.
+- **You are looking in the right folder.** Photos go to a folder named after the chat, and a chat that was renamed gets a new folder for photos copied after the rename. If you changed `--photos-dir`, photos copied before the change are still in the old folder.
 
 Other errors
 ------------
