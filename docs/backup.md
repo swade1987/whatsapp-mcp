@@ -214,7 +214,7 @@ whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 Photos then go to `~/Pictures/WhatsApp`. To choose another folder, add `--photos-dir`, which takes an absolute path or one that starts with `~/`:
 
 ```console
-whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --photos-dir ~/Documents/WhatsApp-photos
+whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --photos-dir ~/Pictures/WhatsApp-chats
 ```
 
 Setup writes the folder's path into a file named `backup-photos` in the state directory, and every backup run reads it, including the hourly job, whose launcher takes no flags. Running setup with a different `--photos-dir` changes the folder; photos already copied stay in the old one and are not moved. To turn copying off, run the same command with `--no-backup-photos` in place of `--backup-photos`, which deletes that file. Turning it off deletes no photo. Every setup run says whether photos are being copied and where. `--photos-dir` is an error without `--backup-photos`. See [the configuration guide](configuration.md#what-setup-configures) for the options.
@@ -243,16 +243,16 @@ WhatsApp/
 
 - **The folder** is the chat's name, with `/` and `:` changed to `-` and any leading dots removed. A chat with no name uses the number part of its WhatsApp address, and failing that `unknown chat`.
 - **The file name** is the time the photo was sent in your Mac's time zone, then the message's `message_id` from the backup, then the original extension. A photo with no known send time starts with `unknown-date`.
-- **The file's modified time** is set to the time the photo was sent, so sorting by date in Finder puts photos in the order they were sent.
+- **The file's modified time** is set to the time the photo was sent on each copy the backup makes, so sorting by date in Finder puts photos in the order they were sent. A file the backup finds already in place keeps the time it has.
 - **Two chats with the same name** share one folder. The `message_id` in each file name keeps their photos apart, so one never overwrites another.
 - **A chat that is renamed** gets a new folder for photos copied from then on. Photos already copied stay in the old folder.
 - **The backup never overwrites a file.** If a file with the right name is already there, it is recorded as copied and left as it is.
 
 ### Disk space and privacy
 
-- **Disk space.** On a Mac whose disk uses APFS, which is every recent Mac, a copy is a clone: it shares the photo's storage with the original, so it uses almost no extra space. If WhatsApp later deletes the original, the copy becomes the only holder of the data and takes the space then. On a folder that is not on APFS, for example an external drive, each photo is a full copy.
+- **Disk space.** A copy is a clone, sharing the original's storage so it uses almost no extra space, only when the photos folder is on the same APFS volume as WhatsApp's data. If WhatsApp later deletes the original, the copy becomes the only holder of the data and takes the space then. On a different volume, such as an external drive, or a disk that is not APFS, each photo is a full copy.
 - **Permissions.** Photos are saved so only your user can open them (mode 0600) in folders only your user can open (mode 0700). The backup sets the top folder to 0700 each time it handles a photo, even when the folder already existed, so pointing `--photos-dir` at a folder you share with other people removes their access to it.
-- **Do not use a synced folder you did not mean to.** Folders inside `~/Desktop` and `~/Documents` are uploaded to iCloud Drive when "Desktop & Documents Folders" is switched on, which sends your photos off the Mac. The default, `~/Pictures/WhatsApp`, is not synced unless you have turned iCloud Photos or a similar tool on for it. Check where your folder is synced before you choose it.
+- **Do not use a synced folder you did not mean to.** Folders inside `~/Desktop` and `~/Documents` are uploaded to iCloud Drive when "Desktop & Documents Folders" is switched on, which sends your photos off the Mac. Choose a folder outside them if you use that setting.
 - **The photos are outside the backup file.** `backup.sqlite` and `backup-snapshot.sqlite` hold only the paths of the copies, so a tool that backs up those two files does not back up your photos. Add the photos folder to your own backup tool if you want them kept.
 
 ### Upgrading an existing backup
