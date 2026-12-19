@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"golang.org/x/sys/unix"
 )
 
@@ -54,7 +57,8 @@ func TestPhotoName(t *testing.T) {
 func writeSrc(t *testing.T, name, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+	// 0644, as WhatsApp writes it, so the copy's 0600 chmod is actually exercised.
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil { //nolint:gosec // see above
 		t.Fatal(err)
 	}
 	return p
@@ -86,6 +90,23 @@ func copyPath(t *testing.T, b *Backup, id int64) sql.NullString {
 	return p
 }
 
+func checkCopies(t *testing.T, want map[string]string) {
+	t.Helper()
+	for p, content := range want {
+		got, err := os.ReadFile(p)
+		if err != nil || string(got) != content {
+			t.Errorf("%s: %q, %v", p, got, err)
+		}
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Errorf("%s mode %v", p, st.Mode().Perm())
+		}
+	}
+}
+
 func TestCopyPhotosCopiesOncePerChat(t *testing.T) {
 	b := openTemp(t)
 	b.photoLoc = time.UTC
@@ -109,22 +130,19 @@ func TestCopyPhotosCopiesOncePerChat(t *testing.T) {
 		filepath.Join(dir, "Chat A", "2026-12-18 15.00.00 12.jpg"): "two",
 		filepath.Join(dir, "Chat B", "2026-12-19 09.00.00 13.png"): "three",
 	}
-	for p, content := range want {
-		got, err := os.ReadFile(p)
-		if err != nil || string(got) != content {
-			t.Errorf("%s: %q, %v", p, got, err)
-		}
-		st, _ := os.Stat(p)
-		if st.Mode().Perm() != 0o600 {
-			t.Errorf("%s mode %v", p, st.Mode().Perm())
-		}
+	checkCopies(t, want)
+	st, err := os.Stat(filepath.Join(dir, "Chat A", "2026-12-18 14.03.22 11.jpg"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	st, _ := os.Stat(filepath.Join(dir, "Chat A", "2026-12-18 14.03.22 11.jpg"))
 	if !st.ModTime().Equal(time.Date(2026, 12, 18, 14, 3, 22, 0, time.UTC)) {
 		t.Errorf("mtime %v", st.ModTime())
 	}
 	for _, d := range []string{dir, filepath.Join(dir, "Chat A")} {
-		st, _ := os.Stat(d)
+		st, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if st.Mode().Perm() != 0o700 {
 			t.Errorf("%s mode %v", d, st.Mode().Perm())
 		}
@@ -223,5 +241,66 @@ func TestCopyFileFallsBack(t *testing.T) {
 	err = copyFileWith(src, dst, func(string, string) error { return unix.ENOTSUP })
 	if !errors.Is(err, fs.ErrExist) {
 		t.Errorf("fallback over existing: %v", err)
+	}
+}
+
+func TestCopyPhotosSkipsSymlinkSource(t *testing.T) {
+	b := openTemp(t)
+	addChat(t, b, 1, "Chat A", "a@lid")
+	target := writeSrc(t, "t.jpg", "target")
+	old := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(target, old, old); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "l.jpg")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	addMedia(t, b, 11, 1, "image", link, "2026-12-18T14:03:22Z")
+	if n := b.copyPhotos(context.Background(), t.TempDir()); n != 0 {
+		t.Errorf("copied %d", n)
+	}
+	if copyPath(t, b, 11).Valid {
+		t.Error("photo_copy_path set")
+	}
+	st, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o644 || !st.ModTime().Equal(old) {
+		t.Errorf("target changed: %v %v", st.Mode().Perm(), st.ModTime())
+	}
+}
+
+func TestCopyPhotosLogsNoChatName(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	restore := zap.ReplaceGlobals(zap.New(core))
+	t.Cleanup(restore)
+	b := openTemp(t)
+	addChat(t, b, 1, "Secret Chat", "a@lid")
+	addMedia(t, b, 11, 1, "image", writeSrc(t, "1.jpg", "one"), "2026-12-18T14:03:22Z")
+	dir := t.TempDir()
+	// A regular file where the chat folder belongs makes creating the folder fail with a path error.
+	if err := os.WriteFile(filepath.Join(dir, "Secret Chat"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := b.copyPhotos(context.Background(), dir); n != 0 {
+		t.Errorf("copied %d", n)
+	}
+	entries := logs.All()
+	if len(entries) == 0 {
+		t.Fatal("no warning logged, so the check proves nothing")
+	}
+	for _, e := range entries {
+		all := e.Message
+		for _, fld := range e.Context {
+			all += " " + fld.Key + " " + fld.String
+			if fld.Interface != nil {
+				all += " " + fmt.Sprint(fld.Interface)
+			}
+		}
+		if strings.Contains(all, "Secret") || strings.Contains(all, dir) {
+			t.Errorf("log leaks a path or name: %q", all)
+		}
 	}
 }

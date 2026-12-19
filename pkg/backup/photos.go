@@ -121,36 +121,32 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 		if ctx.Err() != nil {
 			break
 		}
-		if _, err := os.Stat(r.src); err != nil {
-			continue
+		if fi, err := os.Lstat(r.src); err != nil || !fi.Mode().IsRegular() {
+			continue // missing, or a symlink or other non-file that chmod and chtimes would follow
 		}
 		folder := filepath.Join(dir, photoFolder(r.name.String, r.jid.String))
 		if err := ensureDir(dir, folder); err != nil {
-			zap.L().Warn("backup: create photo folder", zap.Int64("message_id", r.id), zap.Error(err))
+			zap.L().Warn("backup: create photo folder", zap.Int64("message_id", r.id), zap.NamedError("cause", pathFree(err)))
 			continue
 		}
 		dst := filepath.Join(folder, photoName(r.id, r.sentAt, r.src, loc))
 		fresh := true
 		if err := copyFile(r.src, dst); err != nil {
 			if !errors.Is(err, fs.ErrExist) {
-				zap.L().Warn("backup: copy photo", zap.Int64("message_id", r.id), zap.Error(err))
+				zap.L().Warn("backup: copy photo", zap.Int64("message_id", r.id), zap.NamedError("cause", pathFree(err)))
 				continue
 			}
 			fresh = false
 		}
 		if fresh {
-			if t, ok := parseSentAt(r.sentAt); ok {
-				if err := os.Chtimes(dst, t, t); err != nil {
-					zap.L().Warn("backup: set photo time", zap.Int64("message_id", r.id), zap.Error(err))
-				}
-			}
+			setPhotoTime(&r, dst)
 		}
 		abs, err := filepath.Abs(dst)
 		if err != nil {
 			abs = dst
 		}
 		if _, err := b.db.ExecContext(ctx, `UPDATE messages SET photo_copy_path = ?, photo_copied_at = ?
-			WHERE message_id = ? AND photo_copy_path IS NULL`, abs, time.Now().UTC().Format(time.RFC3339), r.id); err != nil {
+			WHERE message_id = ? AND photo_copy_path IS NULL`, abs, now(), r.id); err != nil {
 			zap.L().Warn("backup: record photo copy", zap.Int64("message_id", r.id), zap.Error(err))
 			continue
 		}
@@ -159,6 +155,16 @@ func (b *Backup) copyPhotos(ctx context.Context, dir string) int {
 		}
 	}
 	return copied
+}
+
+func setPhotoTime(r *photoRow, dst string) {
+	t, ok := parseSentAt(r.sentAt)
+	if !ok {
+		return
+	}
+	if err := os.Chtimes(dst, t, t); err != nil {
+		zap.L().Warn("backup: set photo time", zap.Int64("message_id", r.id), zap.NamedError("cause", pathFree(err)))
+	}
 }
 
 func ensureDir(root, folder string) error {
@@ -189,4 +195,18 @@ func (b *Backup) photosToCopy(ctx context.Context) ([]photoRow, error) {
 		out = append(out, r)
 	}
 	return out, q.Err()
+}
+
+// pathFree returns err without the file paths that *fs.PathError and *os.LinkError embed, because a path
+// under the photos folder carries a chat name and logs must not.
+func pathFree(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return le.Err
+	}
+	return errors.New("failed")
 }
