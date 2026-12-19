@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	// Registers the "sqlite" driver.
 	_ "modernc.org/sqlite"
@@ -21,6 +22,8 @@ const busyTimeout = "30000" // milliseconds
 type Backup struct {
 	db   *sql.DB
 	path string
+	// photoLoc is the zone photo file names use; nil means time.Local. Tests set it.
+	photoLoc *time.Location
 }
 
 // Open opens, creating if needed, the backup database at path: the directory is 0700, the file 0600,
