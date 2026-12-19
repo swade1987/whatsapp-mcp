@@ -218,7 +218,7 @@ whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --p
 ```
 
 - **Where the setting lives.** Setup writes the folder's path into a file named `backup-photos` in the state directory. Every backup run reads it, including the hourly job, whose launcher takes no flags. Every setup run says whether photos are being copied and where.
-- **Changing the folder.** Running setup with a different `--photos-dir` sends photos copied from then on to the new folder. Photos already copied stay in the old folder and are never copied again, so the new folder starts with new photos only. To keep everything together, move the old chat folders into the new folder in Finder.
+- **Changing the folder.** Running setup with a different `--photos-dir` sends photos copied from then on to the new folder. Photos already copied stay in the old folder and are never copied again, so the new folder starts with new photos only. If you bring the old photos across yourself, do it before the next backup, or make sure you never replace a chat folder that is already in the new folder: the backup will not copy the photos in it again.
 - **Choosing a folder.** [The configuration guide](configuration.md#what-setup-configures) lists the folders setup refuses and the rules for `--photos-dir`. Choose a folder used only for this.
 - **Turning it off.** Run the command below. It deletes the `backup-photos` file and no photo:
 
@@ -248,7 +248,7 @@ Then open the folder in Finder:
 open ~/Pictures/WhatsApp
 ```
 
-If you chose another folder, open that one instead. These warnings in the log are about photos, [the troubleshooting guide](troubleshooting.md#backup-job) says what to do about each. If no photos appear and there is no warning, see [Photos are not appearing in the folder](troubleshooting.md#photos-are-not-appearing-in-the-folder).
+If you chose another folder, open that one instead. These warnings in the log are about photos; [the troubleshooting guide](troubleshooting.md#backup-job) says what to do about each. If no photos appear and there is no warning, see [Photos are not appearing in the folder](troubleshooting.md#photos-are-not-appearing-in-the-folder).
 
 - `backup: photos setting unreadable, copying no photos this run`: the `backup-photos` file is empty, does not hold an absolute path, or cannot be read. Messages are still backed up.
 - `backup: photos folder unavailable; no photos copied this run`
