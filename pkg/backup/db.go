@@ -57,7 +57,8 @@ func Open(path string) (*Backup, error) {
 	return &Backup{db: db, path: path}, nil
 }
 
-// applySchema creates the tables when user_version is 0, in one transaction.
+// applySchema creates the tables when user_version is 0 and migrates an older backup, in one transaction.
+// A backup newer than this binary is refused, so an older binary never writes to it.
 func applySchema(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -68,11 +69,19 @@ func applySchema(ctx context.Context, db *sql.DB) error {
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return fmt.Errorf("read backup schema version: %w", err)
 	}
-	if version != 0 {
+	switch {
+	case version == schemaVersion:
 		return nil
-	}
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
-		return fmt.Errorf("create backup schema: %w", err)
+	case version > schemaVersion:
+		return fmt.Errorf("backup database is schema version %d, newer than this build's version %d; update whatsapp-mcp", version, schemaVersion)
+	case version == 0:
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return fmt.Errorf("create backup schema: %w", err)
+		}
+	case version == 1:
+		if _, err := tx.ExecContext(ctx, migrateV2); err != nil {
+			return fmt.Errorf("migrate backup schema to version 2: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("set backup schema version: %w", err)
