@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/urfave/cli/v2"
 
@@ -35,6 +36,10 @@ func Execute(c *cli.Context) error {
 	if err != nil {
 		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
 	}
+	photos, photosDir, err := photosChoice(c.Bool("backup-photos"), c.Bool("no-backup-photos"), c.String("photos-dir"), home)
+	if err != nil {
+		return cli.Exit("whatsapp-mcp setup: "+err.Error(), 1)
+	}
 	env := &Env{
 		Out:             c.App.Writer,
 		Home:            home,
@@ -50,12 +55,14 @@ func Execute(c *cli.Context) error {
 		CanReadWhatsApp: hasFullDiskAccess(store.DefaultContainerDir()),
 		Trusted:         ax.Trusted,
 	}
-	return exitError(Run(ctx, env, Options{
+	return exitError(Run(ctx, env, &Options{
 		Clients:             c.StringSlice("client"),
 		SkipModel:           c.Bool("skip-model"),
 		SkipClients:         c.Bool("skip-clients"),
 		SkipBackup:          c.Bool("skip-backup"),
 		BackupTranscription: transcription,
+		BackupPhotos:        photos,
+		PhotosDir:           photosDir,
 		StateDir:            transcribe.DefaultConfig().StateDir,
 	}))
 }
@@ -72,6 +79,35 @@ func transcriptionChoice(on, off bool) (Transcription, error) {
 		return TranscriptionOn, nil
 	}
 	return TranscriptionUnchanged, nil
+}
+
+// photosChoice turns the --backup-photos, --no-backup-photos and --photos-dir flags into what setup
+// does to photo copying, and the absolute folder to copy into when it turns it on. A leading ~ is
+// the home directory; the default folder is Pictures/WhatsApp there.
+func photosChoice(on, off bool, dir, home string) (Photos, string, error) {
+	switch {
+	case on && off:
+		return 0, "", errors.New("give --backup-photos or --no-backup-photos, not both")
+	case dir != "" && !on:
+		return 0, "", errors.New("--photos-dir only works with --backup-photos")
+	case off:
+		return PhotosOff, "", nil
+	case !on:
+		return PhotosUnchanged, "", nil
+	}
+	switch {
+	case dir == "":
+		dir = filepath.Join(home, "Pictures", "WhatsApp")
+	case dir == "~":
+		dir = home
+	case strings.HasPrefix(dir, "~/"):
+		dir = filepath.Join(home, dir[2:])
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return 0, "", err
+	}
+	return PhotosOn, filepath.Clean(abs), nil
 }
 
 // exitError turns Run's error into the command's exit: status 130 and no further message after
@@ -103,6 +139,10 @@ func init() {
 			&cli.BoolFlag{Name: "no-backup-transcription", Usage: "backups, including the hourly job, do not transcribe voice notes; " +
 				"the MCP server still does"},
 			&cli.BoolFlag{Name: "backup-transcription", Usage: "let backups transcribe voice notes again after --no-backup-transcription"},
+			&cli.BoolFlag{Name: "backup-photos", Usage: "backups, including the hourly job, copy each downloaded photo into a folder per chat " +
+				"(see --photos-dir)"},
+			&cli.BoolFlag{Name: "no-backup-photos", Usage: "stop copying photos in backups; photos already copied are kept"},
+			&cli.StringFlag{Name: "photos-dir", Usage: "where --backup-photos copies photos (default ~/Pictures/WhatsApp)"},
 		),
 		Action: Execute,
 	})
