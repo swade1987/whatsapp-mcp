@@ -41,6 +41,14 @@ The local server's pieces are tested on their own, and a launcher's grants carry
 
 The server always listens on `127.0.0.1:47613`. If another program takes that port first, the server cannot start, and while it is not running, that program receives the token your clients send. See [the troubleshooting guide](troubleshooting.md#the-port-is-already-in-use) and [the safety model](safety.md#the-local-server).
 
+### One user at a time on a shared Mac
+
+The port is shared by every user account on the Mac, so when two users who both use the local server are logged in at once, only the first one's server gets it. The second user's server cannot start, and their clients reach the first user's server instead, which refuses their token: they see that the server `refused this app's token`. Their clients also send their token to a process that is not theirs, as [the safety model](safety.md#the-local-server) describes. On a Mac where two people use whatsapp-mcp at the same time, the second should run `whatsapp-mcp setup --stdio`.
+
+### A tool call in progress cannot be canceled through the local server
+
+The local server keeps no session between requests, so when your client cancels a tool call it is still waiting on, such as a long transcription, the cancel arrives as a separate request that cannot reach the call. The call runs to the end, and the client ignores its result. This follows from the design and has not been measured with each client. With `--stdio`, a cancel stops the call.
+
 ### Any program running as you can use the local server
 
 The token is in a file your user can read, so any program running as you can read it and use the server to read your chats and place drafts, without macOS permissions of its own. It cannot send. See [the safety model](safety.md#the-local-server).

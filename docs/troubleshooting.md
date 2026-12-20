@@ -115,7 +115,7 @@ These errors are about reaching the local server. Start with these two checks fr
 ### The server is not running
 
 ```text
-the whatsapp-mcp server is not running at 127.0.0.1:47613. Start it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server`, or run `whatsapp-mcp setup` if it was never installed, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+the whatsapp-mcp server is not running at 127.0.0.1:47613. Start it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server`, or run `whatsapp-mcp setup` if it was never installed, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md#the-server-is-not-running
 ```
 
 **What it means:** the bridge found nothing listening at the server's address. The server job was never installed, was removed (for example by `whatsapp-mcp setup --stdio`), or the server keeps stopping. Claude Code cannot connect either, for the same reason.
@@ -127,7 +127,7 @@ the whatsapp-mcp server is not running at 127.0.0.1:47613. Start it with `launch
 From the bridge:
 
 ```text
-whatsapp-mcp could not read the HTTP token: open <home>/Library/Application Support/whatsapp-mcp/http-token: no such file or directory. Run `whatsapp-mcp setup` to create the token, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+whatsapp-mcp could not read the HTTP token: open <home>/Library/Application Support/whatsapp-mcp/http-token: no such file or directory. Run `whatsapp-mcp setup` to create the token, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md#no-token
 ```
 
 From `whatsapp-mcp headers`, which Claude Code runs:
@@ -142,7 +142,7 @@ no HTTP token in <home>/Library/Application Support/whatsapp-mcp: run `whatsapp-
 
 ### The token file is refused
 
-The bridge, `whatsapp-mcp headers` and the server itself refuse a token file that something other than whatsapp-mcp may have written or read. The server then writes the message to `server.log`, starting `whatsapp-mcp serve:`, and stops; launchd keeps restarting it, so clients find it not running until the file is fixed. The message names the file and the reason, then says what to do:
+The bridge, `whatsapp-mcp headers` and the server itself refuse a token file that something other than whatsapp-mcp may have written or read. The bridge's message starts `whatsapp-mcp could not read the HTTP token:` and ends with a link to this entry. The server writes the message to `server.log`, starting `whatsapp-mcp serve:`, and stops; launchd keeps restarting it, so clients find it not running until the file is fixed (see [The server keeps restarting](#the-server-keeps-restarting)). The message names the file and the reason, then says what to do:
 
 | The message contains | Fix |
 |---|---|
@@ -156,12 +156,12 @@ Setup leaves the last two alone, and reports `Token: failed` with the same messa
 ### The server refused the token
 
 ```text
-the whatsapp-mcp server at 127.0.0.1:47613 refused this app's token. Run `whatsapp-mcp setup` to make the token and the server match, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+the whatsapp-mcp server at 127.0.0.1:47613 refused this app's token. Run `whatsapp-mcp setup` to make the token and the server match, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md#the-server-refused-the-token
 ```
 
 A request made by hand, such as the `curl` check in [the installation guide](installation.md#check-that-it-works), gets HTTP status 401 and `missing or wrong bearer token` instead.
 
-**What it means:** the server answered, but not with the token in the file. The server reads the token only when it starts, so the file changed after the server started, or something other than the whatsapp-mcp server is listening on the port (see [The port is already in use](#the-port-is-already-in-use)).
+**What it means:** the server answered, but not with the token in the file. The server reads the token only when it starts, so the file changed after the server started, or something other than your whatsapp-mcp server is listening on the port (see [The port is already in use](#the-port-is-already-in-use)). That includes another user's whatsapp-mcp server, when someone else logged in to this Mac uses the local server too; see [the limitations page](limitations.md#one-user-at-a-time-on-a-shared-mac).
 
 **Fix:** run `whatsapp-mcp setup`, which restarts the server with the token in the file. If the error comes back, check the port.
 
@@ -182,6 +182,28 @@ lsof -nP -iTCP:47613 -sTCP:LISTEN
 ```
 
 If it is an earlier `whatsapp-mcp serve --http` you started yourself, stop it. Otherwise stop or reconfigure the other program. The server job always uses port 47613, so there is no setting to move it. Then start the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`. Until you do, any program listening on that port receives the token from your clients; see [the safety model](safety.md#the-local-server).
+
+### The server keeps restarting
+
+`server.log` repeats the same error, a new copy about every 10 seconds, and clients find the server not running.
+
+**What it means:** the server stops at once each time it starts, for example because its token file is refused or the port is taken (the entries above). launchd starts it again after each stop, waiting about 10 seconds between starts, which is its default, so `server.log` keeps growing until the cause is fixed.
+
+**Fix:** fix the cause the log names, then run `whatsapp-mcp setup`, which loads and restarts the server. If you cannot fix it straight away, stop launchd restarting it meanwhile:
+
+```console
+launchctl bootout gui/$(id -u)/com.swade1987.whatsapp-mcp.server
+```
+
+This stops the server until you next log in or run `whatsapp-mcp setup`. Your clients cannot use whatsapp-mcp meanwhile. You can then delete `~/Library/Application Support/whatsapp-mcp/server.log` to reclaim the space; launchd creates it again when the server next starts.
+
+### `server.log` shows backups, not the server
+
+`server.log` fills with the output of backup runs, such as `"msg":"backup complete"` or a backup error, a new run about every 10 seconds, and clients find the server not running.
+
+**What it means:** the server launcher, `whatsapp-mcp-server`, is a copy of a backup launcher from before the local server existed. Such a launcher runs the backup whatever its file name, so launchd keeps starting backups instead of the server.
+
+**Fix:** replace the launcher with one from your current install: delete `~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server`, run `whatsapp-mcp setup`, grant the new launcher both permissions as setup lists, and remove the old entry from the two settings panes. Setup keeps an existing launcher, so it must be deleted first.
 
 ### `whatsapp-mcp-server: target <path> not found. ...`
 
@@ -208,12 +230,20 @@ Then start a new Claude Code session.
 
 ### Setup cannot install the server
 
+When setup cannot set up the server, because of any message below except the last two or because of `Token: failed` (see [The token file is refused](#the-token-file-is-refused)), it also leaves your clients as they were and says so under **MCP clients**:
+
+```text
+Left each client as it was, because the local server could not be set up (see Local server above). Fix that and run setup again, or run setup with --stdio to have each client run whatsapp-mcp itself.
+```
+
+A client that ran whatsapp-mcp itself keeps doing so, so nothing that worked stops working. Fix the cause and run setup again to switch your clients to the server.
+
 | Message | Fix |
 |---|---|
 | `Server: failed: the launcher whatsapp-mcp-backup, which the server job runs, was not found next to <path>. ...` | The install has no launcher, for example a binary copied by hand. Install with Homebrew, or with `make install` from a clone, then run setup again. Or run setup with `--stdio`. |
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the launcher and job file were removed so nothing is half-installed, run setup again`` | launchd would not load the job. Run setup again; if it fails the same way, the text after `failed twice:` says why. |
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the job is installed and will start at your next login, or load it now with `launchctl bootstrap gui/<uid> '<plist>'` `` | Run the command in the message, or log out and in. Your existing launcher was kept, with its permissions. |
-| ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | Run that command. The permission steps are still listed. |
+| ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | The line above it says the launcher was installed or kept and `it has not been restarted (see below)`. The job is installed, so setup still sets up your clients. Run that command. The permission steps are still listed. |
 | `Claude Code: failed: the whatsapp server registered with Claude Code ... so setup left it alone. ...` | Your Claude Code entry has arguments or environment variables that switching would lose. Run `claude mcp remove whatsapp -s user` and setup again to use the local server, or run setup with `--stdio` to keep it. |
 
 Voice notes

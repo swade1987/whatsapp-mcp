@@ -50,9 +50,11 @@ It runs four steps and prints what each one did:
 3. **MCP clients.** Connects Claude Code to the server over HTTP, and sets Claude Desktop and Cursor to run `whatsapp-mcp connect`, a small bridge to the server, for each of them it finds on your Mac. It says which it skipped and why.
 4. **Hourly backup.** Installs a job that copies your chats into a private backup on your Mac every hour. See [the backup guide](backup.md).
 
-It ends with a **What to do next** section. When there is something left for you to do, this is a numbered list of the permissions to grant and the apps to restart. Keep it open for the next step.
+It ends with a **What to do next** section. When there is something left for you to do, this is a numbered list of the permissions to grant and the apps to restart. Keep it open for the next step. Its last line links to [Check that it works](#check-that-it-works).
 
-To leave out a step, add `--skip-model`, `--skip-clients` or `--skip-backup`; the local server step always runs. To set up only some clients, add `--client` once for each: `claude-code`, `claude-desktop` or `cursor`. [The configuration guide](configuration.md#what-setup-configures) lists every option and shows exactly what setup changes in each client's configuration.
+If the local server cannot be set up, for example because your install has no launcher, setup leaves each client as it was rather than pointing it at a server that is not there, and says so under **MCP clients**. Fix the cause it reports under **Local server** and run setup again, or use [`--stdio`](#without-the-local-server). [The troubleshooting guide](troubleshooting.md#setup-cannot-install-the-server) lists the causes.
+
+To leave out a step, add `--skip-model`, `--skip-clients` or `--skip-backup`. With `--skip-clients`, setup restarts the local server if it is installed and otherwise leaves it uninstalled, so a skip-only run never gives you a server you did not choose. To set up only some clients, add `--client` once for each: `claude-code`, `claude-desktop` or `cursor`. [The configuration guide](configuration.md#what-setup-configures) lists every option and shows exactly what setup changes in each client's configuration.
 
 Running setup again is safe: it changes nothing that is already set up and does not download the model again, though it does restart the local server and reload the hourly backup job. Rerun it after fixing a failed step, installing another client, or upgrading.
 
@@ -72,7 +74,7 @@ To turn it on later, add the skip flags so that setup does not repeat its model,
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 ```
 
-The skip flags do not cover setup's local server step, so this command also restarts the local server if it is installed. If you set up with `--stdio`, add `--stdio` too, so that setup does not install the server.
+Because of `--skip-clients`, this command restarts the local server only if it is already installed, and does not install it.
 
 Setup prints a line saying whether backups copy photos and where. Photos are copied by the hourly backup once its launcher has Full Disk Access, which the next section covers. To see the first photos arrive, follow [Check photos are being copied](backup.md#check-photos-are-being-copied). [The backup guide](backup.md#photos) also explains how to choose another folder, how to turn copying off, and what gets copied.
 
@@ -163,7 +165,7 @@ The first backup after an upgrade updates the backup's format by itself if the n
 
 Before the local server, each client ran whatsapp-mcp itself, so the permissions went to the app that ran it: your terminal app for Claude Code, and Claude or Cursor themselves. After you upgrade, run `whatsapp-mcp setup`. It moves each client entry it set up before over to the local server and says so ("switched from running whatsapp-mcp itself to the local server"). Then grant the server launcher its permissions as in [Grant the macOS permissions](#grant-the-macos-permissions).
 
-When setup switched a client, its list includes a line naming the apps that no longer need Full Disk Access or the drafting permission for whatsapp-mcp. In System Settings > Privacy & Security, select each one in Full Disk Access, and in System & App Protection Override or Accessibility, and click **−**, unless something else needs it. Your terminal often does.
+When setup switched a client, its list includes a line naming the apps that no longer need Full Disk Access or the drafting permission for whatsapp-mcp once the server launcher has them. Grant the server launcher first, so your clients keep working, then in System Settings > Privacy & Security select each named app in Full Disk Access, and in System & App Protection Override or Accessibility, and click **−**, unless something else needs it. Your terminal often does.
 
 Setup leaves alone a client entry it did not write in the usual shape, such as a Claude Code entry with extra arguments or environment variables, and says how to replace it. [The configuration guide](configuration.md#how-setup-edits-the-json-files) has the rules.
 
@@ -211,7 +213,7 @@ macOS ties a Full Disk Access or Accessibility grant given to a program file to 
 Without the local server
 ------------------------
 
-`whatsapp-mcp setup --stdio` sets each client to run whatsapp-mcp itself over stdin and stdout, as releases before the local server did, and stops and removes the server job if it was installed, so two servers do not run. The server launcher stays in the state directory with its permissions, in case you switch back. Running `whatsapp-mcp setup` without `--stdio` later switches the clients back to the local server.
+`whatsapp-mcp setup --stdio` sets each client to run whatsapp-mcp itself over stdin and stdout, as releases before the local server did, and stops and removes the server job if it was installed, so two servers do not run. With `--skip-clients` as well, no client changes, so it leaves the server running for any client still connected to it. The server launcher stays in the state directory with its permissions, in case you switch back. Running `whatsapp-mcp setup` without `--stdio` later switches the clients back to the local server.
 
 With `--stdio`, the permissions go to the app that runs your MCP client instead of the server launcher, and a queued draft is placed only while a client is open ([the limitations page](limitations.md#queued-drafts-move-only-while-a-server-runs)). For Claude Desktop on macOS before 27.3, setup's **What to do next** list then reads:
 
