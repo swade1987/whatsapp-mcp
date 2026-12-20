@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,8 +57,8 @@ func CheckLoopback(flag, addr string) error {
 		return fmt.Errorf("%s %q: the host must be a loopback IP address such as 127.0.0.1, "+
 			"because anything that can reach the port can read your WhatsApp chats", flag, addr)
 	}
-	if port == "" {
-		return fmt.Errorf("%s %q has no port", flag, addr)
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("%s %q: the port must be a number from 1 to 65535", flag, addr)
 	}
 	return nil
 }
@@ -127,9 +129,19 @@ func ReadToken(stateDir string) (string, error) { return readToken(TokenPath(sta
 
 // readToken reads and checks the token file at path. A missing file wraps fs.ErrNotExist.
 func readToken(path string) (string, error) {
-	info, err := os.Lstat(path)
+	// O_NOFOLLOW refuses a symlink, and O_NONBLOCK stops a FIFO from hanging the open. Everything below
+	// reads the one open file, so the file checked is the file read.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return "", fmt.Errorf("%s is not a regular file; remove it and run whatsapp-mcp again to make a new token", path)
+	}
 	if err != nil {
 		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is not a regular file; remove it and run whatsapp-mcp again to make a new token", path)
@@ -141,7 +153,7 @@ func readToken(path string) (string, error) {
 		return "", fmt.Errorf("%s can be read by other users (mode %v); remove it and run whatsapp-mcp again to make a new token",
 			path, info.Mode().Perm())
 	}
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(io.LimitReader(f, 1024))
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", path, err)
 	}

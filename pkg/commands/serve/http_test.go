@@ -38,7 +38,7 @@ func TestCheckLoopback(t *testing.T) {
 		require.NoError(t, CheckLoopback("--http", ok), ok)
 	}
 	for _, bad := range []string{"0.0.0.0:47613", "[::]:1", "localhost:47613", "192.168.1.20:47613", ":47613",
-		"127.0.0.1", "example.com:80", ""} {
+		"127.0.0.1", "example.com:80", "", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:x"} {
 		require.Error(t, CheckLoopback("--http", bad), bad)
 	}
 }
@@ -245,8 +245,9 @@ func TestHTTPServesTools(t *testing.T) {
 
 func TestHTTPToolBeforeFullDiskAccess(t *testing.T) {
 	dir := storetest.Build(t)
+	stateDir := t.TempDir()
 	s := &Server{}
-	lazy := newLazyStore(dir, s, draft.DefaultEnv())
+	lazy := newLazyStore(dir, LauncherPath(stateDir), s, draft.DefaultEnv())
 	t.Cleanup(lazy.Close)
 	var denied atomic.Bool
 	denied.Store(true)
@@ -271,7 +272,7 @@ func TestHTTPToolBeforeFullDiskAccess(t *testing.T) {
 	got := call(t, cs, toolList, map[string]any{})
 	require.True(t, got.IsError)
 	require.Contains(t, text(got), "Full Disk Access")
-	require.Contains(t, text(got), "whatsapp-mcp-server")
+	require.Contains(t, text(got), filepath.Join(stateDir, "whatsapp-mcp-server"))
 
 	denied.Store(false)
 	got = call(t, cs, toolList, map[string]any{})
@@ -326,4 +327,13 @@ func TestHTTPOnlyServesMCPPath(t *testing.T) {
 	url := newHTTPServer(t)
 	code, _ := post(t, strings.TrimSuffix(url, MCPPath)+"/other", nil)
 	require.Equal(t, http.StatusNotFound, code)
+}
+
+func TestTokenSymlinkRefusedAtOpen(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	require.NoError(t, os.WriteFile(target, []byte(testToken), 0o600))
+	require.NoError(t, os.Symlink(target, TokenPath(dir)))
+	_, err := ReadToken(dir)
+	require.ErrorContains(t, err, "not a regular file")
 }

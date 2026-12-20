@@ -106,7 +106,7 @@ func executeHTTP(ctx context.Context, c *cli.Context) error {
 
 	s := &Server{Voice: tr}
 	env := draftEnv(state)
-	lazy := newLazyStore(c.String("container-dir"), s, env)
+	lazy := newLazyStore(c.String("container-dir"), LauncherPath(state), s, env)
 	defer lazy.Close()
 	q, err := draft.OpenQueue(state, &env, lazy.Drafter)
 	if err != nil {
@@ -117,6 +117,13 @@ func executeHTTP(ctx context.Context, c *cli.Context) error {
 	s.Drafts = q
 	return ServeHTTP(ctx, s, ln, token, lazy.Middleware())
 }
+
+// LauncherName is the file in the state directory that launchd runs, and so the one that needs Full
+// Disk Access when serve runs as a LaunchAgent.
+const LauncherName = "whatsapp-mcp-server"
+
+// LauncherPath is where the launcher lives in stateDir.
+func LauncherPath(stateDir string) string { return filepath.Join(stateDir, LauncherName) }
 
 func newTranscriber(state string) (*transcribe.Transcriber, error) {
 	tcfg := transcribe.DefaultConfig()
