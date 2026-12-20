@@ -24,10 +24,12 @@ import (
 // setup must finish the command in progress, and serve and backup must exit at once. Each runs the
 // real binary with stub programs first on PATH, and a temporary HOME and state directory.
 
-func buildBinary(t *testing.T) string {
+// buildBinary builds whatsapp-mcp alone in a temporary directory, passing args to go build.
+func buildBinary(t *testing.T, args ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "whatsapp-mcp")
-	out, err := exec.CommandContext(context.Background(), "go", "build", "-o", bin, ".").CombinedOutput()
+	args = append(append([]string{"build"}, args...), "-o", bin, ".")
+	out, err := exec.CommandContext(context.Background(), "go", args...).CombinedOutput()
 	require.NoError(t, err, string(out))
 	return bin
 }
@@ -77,11 +79,19 @@ func start(t *testing.T, cmd *exec.Cmd) <-chan struct{} {
 }
 
 // A second Ctrl-C during `claude mcp add-json` must not stop setup until the add has finished, or the
-// user's Claude Code entry is lost: it was removed a moment before. The binary is built alone in a
-// temporary directory, so setup finds no launcher to install the server job from and never runs the
-// real launchctl. Do not add --stdio here: it unloads the server job through /bin/launchctl.
+// user's Claude Code entry is lost: it was removed a moment before. Setup registers clients only once
+// it has installed the server job, so the binary is built with launchctl replaced by a stub that only
+// logs its arguments, and a stand-in launcher beside it: the real launchctl is never run.
 func TestSetupFinishesTheCommandOnASecondInterrupt(t *testing.T) {
-	bin := buildBinary(t)
+	stubDir := t.TempDir()
+	launchctl := filepath.Join(stubDir, "launchctl")
+	launchctlLog := filepath.Join(t.TempDir(), "launchctl.log")
+	//nolint:gosec // the stub must be executable
+	require.NoError(t, os.WriteFile(launchctl, []byte("#!/bin/sh\necho \"$*\" >> '"+launchctlLog+"'\n"), 0o700))
+	bin := buildBinary(t, "-ldflags=-X github.com/swade1987/whatsapp-mcp/pkg/commands/setup.launchctlPath="+launchctl)
+	// -X ignores a name that matches nothing, so check the stub's path made it in before running setup.
+	require.Contains(t, readString(t, bin), launchctl, "launchctl was not replaced; refusing to run setup")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(bin), "whatsapp-mcp-backup"), []byte("stand-in launcher"), 0o600))
 	log := filepath.Join(t.TempDir(), "claude.log")
 	path := stubs(t, map[string]string{"claude": `
 case "$1 $2" in
@@ -106,6 +116,14 @@ esac`})
 	b, err := os.ReadFile(log)
 	require.NoError(t, err)
 	require.Equal(t, "removed\nadding\nadded\n", string(b), "setup exited before the entry was added back")
+	require.Contains(t, readString(t, launchctlLog), "kickstart -k", "the stub, not the real launchctl, installed the server job")
+}
+
+func readString(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(b)
 }
 
 // slowTranscriber returns stub ffmpeg and whisper-cli on PATH. The stub ffmpeg starts a child and
