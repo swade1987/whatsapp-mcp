@@ -197,6 +197,27 @@ Finished drafts are listed by `list_drafts` for 24 hours, and deleted from `draf
 
 ### Lifecycle and outcomes
 
+```mermaid
+stateDiagram-v2
+    [*] --> queued: draft_message
+    queued --> placed: placed and read back exactly
+    queued --> failed: cannot be placed, three failed tries, set but not verified, or a server stopped mid-placement
+    queued --> expired: still queued after 24 hours
+    queued --> canceled: cancel_draft
+    placed --> queued: update_draft, until the new text is placed
+    placed --> sent: you sent exactly that text
+    placed --> sent_edited: box emptied after you sent other text
+    placed --> cleared: box emptied and nothing sent
+    placed --> expired: no outcome after 72 hours
+    placed --> canceled: cancel_draft (box emptied only if it still holds this draft)
+    sent --> [*]
+    sent_edited --> [*]
+    cleared --> [*]
+    expired --> [*]
+    canceled --> [*]
+    failed --> [*]
+```
+
 A draft moves `queued` → `placed` → `sent`, `sent_edited`, `cleared` or `expired`. It can also end `canceled` (by `cancel_draft`) or `failed`. `update_draft` on a placed draft puts it back to `queued` until its new text is placed, or straight back to `placed` with the new text when that can happen at once; [the safety model](safety.md#changing-a-placed-draft) gives the rules for changing or emptying a box the server wrote to.
 
 When it places a draft, the server records the chat's highest message id (`ZWAMESSAGE.Z_PK`). After that, each pass:
