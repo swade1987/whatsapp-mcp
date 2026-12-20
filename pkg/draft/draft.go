@@ -716,6 +716,15 @@ func (d *Drafter) place(ctx context.Context, ui UI, name, text string, rep *repl
 	if err := stillOpen(ui, name); err != nil {
 		return err
 	}
+	// The settle window takes a moment, and the user may have come back to
+	// WhatsApp or typed meanwhile: look once more, as close to the write as
+	// possible.
+	if err := d.notInUse(); err != nil {
+		return err
+	}
+	if err := lastLook(ui, name, rep, navigated); err != nil {
+		return err
+	}
 	// From here on the text may be in a message box, so every error is
 	// ErrUnverified: the draft must never be set again.
 	if err := ui.SetComposerValue(text); err != nil {
@@ -797,6 +806,23 @@ func (d *Drafter) waitOurs(ctx context.Context, ui UI, name, old string, navigat
 			return err
 		}
 	}
+}
+
+// lastLook reads the message box once more, right before it is written, and
+// refuses on the same terms as waitEmpty (no replacement) or waitOurs.
+func lastLook(ui UI, name string, rep *replacement, navigated bool) error {
+	current, err := ui.ComposerValue()
+	if err != nil {
+		return uiError("read the message box", err)
+	}
+	switch {
+	case rep == nil && current != "":
+		return mark(ErrBoxHasText, fmt.Errorf("the message box in chat %q already has text, which may be the user's; "+
+			"it was left as is. Ask the user to send or clear it, then try again", name))
+	case rep != nil && current != rep.old && (current != "" || !navigated):
+		return notOurs(name)
+	}
+	return nil
 }
 
 // notOurs refuses to replace a draft whose box no longer holds exactly the

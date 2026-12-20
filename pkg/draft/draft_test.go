@@ -593,6 +593,45 @@ func TestFrontmostButIdlePlacesOnlyInTheOpenChat(t *testing.T) {
 	}
 }
 
+// TestUserComesBackJustBeforeTheWrite: WhatsApp is in front with the chat open and the Mac idle,
+// but the user starts using the Mac after the box was checked empty. The draft is not written:
+// the in-use check runs again right before the write.
+func TestUserComesBackJustBeforeTheWrite(t *testing.T) {
+	h := newHarness(t)
+	h.front, h.idle = ax.BundleID, 600
+	h.app.title = nameAlice
+	h.env.IdleSeconds = func() (float64, error) {
+		h.app.mu.Lock()
+		defer h.app.mu.Unlock()
+		reads := 0
+		for _, c := range h.app.log {
+			if c.op == "ComposerValue" {
+				reads++
+			}
+		}
+		if reads >= 3 { // the user starts typing once the settle window's reads are under way
+			return 0, nil
+		}
+		return 600, nil
+	}
+	_, err := h.draft(idAlice, "x")
+	require.ErrorIs(t, err, ErrInUse)
+	assert.False(t, h.app.called(opSet), "nothing is written once the user is back")
+}
+
+// TestTextArrivingJustBeforeTheWriteRefuses: text that lands in the box after the settle window's
+// last read, and before the write, is seen by one last read and left alone.
+func TestTextArrivingJustBeforeTheWriteRefuses(t *testing.T) {
+	h := newHarness(t)
+	h.app.title = nameAlice
+	h.env.Settle = 0 // one read in the settle window, so the next read is the last look
+	h.app.restore = map[string]string{nameAlice: "the user's own words"}
+	h.app.restoreReads = 1
+	_, err := h.draft(idAlice, "x")
+	require.ErrorIs(t, err, ErrBoxHasText)
+	assert.False(t, h.app.called(opSet), "the user's text is not written over")
+}
+
 func TestUnknownFrontmostTreatedAsWhatsApp(t *testing.T) {
 	h := newHarness(t)
 	h.front = ""
@@ -1299,9 +1338,11 @@ func TestScrollBackStopsWhenTheUserComesToWhatsApp(t *testing.T) {
 			h.front = ax.BundleID // arrives during the first scroll back
 		}
 	}
-	out, err := h.draft(idHidden, "x")
-	require.NoError(t, err)
-	assert.True(t, out.Verified)
+	_, err := h.draft(idHidden, "x")
+	// The scroll back runs once the row is pressed, before the text is written, so the user
+	// is back before the write and the draft is not written under them.
+	require.ErrorIs(t, err, ErrInUse)
+	assert.False(t, h.app.called(opSet))
 	assert.Equal(t, h.app.maxOff-1, h.app.mainOff, "one scroll back, then none once the user is in WhatsApp")
 }
 
