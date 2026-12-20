@@ -93,7 +93,8 @@ const (
 	reasonEarlier    = "waiting for an earlier draft in this chat to be sent or cleared"
 	reasonPlacing    = "being placed now"
 	reasonUnverified = "the text was set but did not verify, so it may be in the chat's message box and is never set again: " +
-		"ask the user to check the chat before sending anything. "
+		"ask the user to check the chat before sending anything, and do not draft the same text again until they have, " +
+		"or it may be placed a second time once the box empties. "
 	reasonCleared   = "canceled; the server emptied the message box"
 	reasonNotOurs   = "canceled; the message box no longer held exactly the draft, so it was left alone"
 	reasonCanceled  = "canceled before it was placed"
