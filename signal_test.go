@@ -88,7 +88,9 @@ func TestSetupFinishesTheCommandOnASecondInterrupt(t *testing.T) {
 	launchctlLog := filepath.Join(t.TempDir(), "launchctl.log")
 	//nolint:gosec // the stub must be executable
 	require.NoError(t, os.WriteFile(launchctl, []byte("#!/bin/sh\necho \"$*\" >> '"+launchctlLog+"'\n"), 0o700))
-	bin := buildBinary(t, "-ldflags=-X github.com/swade1987/whatsapp-mcp/pkg/commands/setup.launchctlPath="+launchctl)
+	// -trimpath keeps the -ldflags out of the binary's build info, where the stub's path would appear
+	// even if -X matched no variable. Without it the check below could not fail.
+	bin := buildBinary(t, "-trimpath", "-ldflags=-X github.com/swade1987/whatsapp-mcp/pkg/commands/setup.launchctlPath="+launchctl)
 	// -X ignores a name that matches nothing, so check the stub's path made it in before running setup.
 	require.Contains(t, readString(t, bin), launchctl, "launchctl was not replaced; refusing to run setup")
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(bin), "whatsapp-mcp-backup"), []byte("stand-in launcher"), 0o600))
