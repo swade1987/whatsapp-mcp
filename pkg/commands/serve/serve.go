@@ -16,6 +16,7 @@ import (
 
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
 	"github.com/swade1987/whatsapp-mcp/pkg/draft"
+	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
 	"github.com/swade1987/whatsapp-mcp/pkg/store"
 	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
 )
@@ -118,12 +119,11 @@ func executeHTTP(ctx context.Context, c *cli.Context) error {
 	return ServeHTTP(ctx, s, ln, token, lazy.Middleware())
 }
 
-// LauncherName is the file in the state directory that launchd runs, and so the one that needs Full
-// Disk Access when serve runs as a LaunchAgent.
-const LauncherName = "whatsapp-mcp-server"
+// LauncherName is [localhttp.LauncherName].
+const LauncherName = localhttp.LauncherName
 
-// LauncherPath is where the launcher lives in stateDir.
-func LauncherPath(stateDir string) string { return filepath.Join(stateDir, LauncherName) }
+// LauncherPath is [localhttp.LauncherPath].
+func LauncherPath(stateDir string) string { return localhttp.LauncherPath(stateDir) }
 
 func newTranscriber(state string) (*transcribe.Transcriber, error) {
 	tcfg := transcribe.DefaultConfig()

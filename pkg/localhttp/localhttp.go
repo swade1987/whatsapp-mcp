@@ -29,11 +29,19 @@ const (
 	// TokenFile is the name, in the state directory, of the file holding the bearer token HTTP clients send.
 	TokenFile = "http-token"
 
+	// LauncherName is the file in the state directory that the server's LaunchAgent runs, and so the
+	// one that needs Full Disk Access when serve runs under launchd. The launcher picks `serve --http`
+	// because it has this name.
+	LauncherName = "whatsapp-mcp-server"
+
 	tokenBytes = 32 // 256 bits, hex-encoded in the file
 )
 
 // getuid is os.Getuid, replaceable in tests.
 var getuid = os.Getuid
+
+// LauncherPath is where the server's launcher lives in stateDir.
+func LauncherPath(stateDir string) string { return filepath.Join(stateDir, LauncherName) }
 
 // TokenPath is where the bearer token for `serve --http` lives in stateDir.
 func TokenPath(stateDir string) string { return filepath.Join(stateDir, TokenFile) }
