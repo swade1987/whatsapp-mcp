@@ -34,6 +34,10 @@ const (
 	// because it has this name.
 	LauncherName = "whatsapp-mcp-server"
 
+	// ServerLabel is the launchd label of the job that keeps the server running, as
+	// `launchctl kickstart -k gui/<uid>/<label>` takes it.
+	ServerLabel = "com.swade1987.whatsapp-mcp.server"
+
 	tokenBytes = 32 // 256 bits, hex-encoded in the file
 )
 

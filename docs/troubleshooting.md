@@ -75,19 +75,25 @@ With the local server, the same message comes back from each tool call instead, 
 
 ### Drafting fails: the drafting permission is missing
 
+With the local server:
+
 ```text
-this server may not use Accessibility: grant Accessibility to the app that runs your MCP client (System Settings > Privacy & Security > Accessibility), restart it, then try again
+this server may not use <permission>: grant <permission> to the server launcher <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server (System Settings > Privacy & Security > <permission>), then restart the server with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` and try again
 ```
 
-**What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box. The message predates the local server, so it names the wrong place in two ways: with the local server, the permission belongs to the server launcher, not to your client's app; and on macOS 27.3 and later, the pane is called System & App Protection Override.
+With `--stdio`:
 
-**Fix:** with the local server, in System Settings > Privacy & Security > System & App Protection Override (Accessibility before macOS 27.3), click **+**, press Command-Shift-G, paste `~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server` and choose **Open**, then make sure its switch is on. Then restart the server:
-
-```console
-launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server
+```text
+this server may not use <permission>: grant <permission> to the app that runs your MCP client (System Settings > Privacy & Security > <permission>), restart it, then try again
 ```
 
-With `--stdio`, add the app that runs your MCP client in the same pane instead, switch it on, then quit and reopen the app so it picks up the new grant.
+`<permission>` is System & App Protection Override on macOS 27.3 and later, and Accessibility before. If the server cannot read the macOS version, it reads "System & App Protection Override (called Accessibility before macOS 27.3)".
+
+**What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box. With the local server, the permission belongs to the server launcher, not to your client's app; with `--stdio`, it belongs to the app that runs your MCP client.
+
+**Fix:** with the local server, in System Settings > Privacy & Security, open the pane the message names, click **+**, press Command-Shift-G, paste the launcher path from the message and choose **Open**, then make sure its switch is on. Then run the `launchctl kickstart` command from the message to restart the server, and ask for the draft again.
+
+With `--stdio`, add the app that runs your MCP client in the pane the message names, switch it on, then quit and reopen the app so it picks up the new grant.
 
 If you cannot add whatsapp-mcp to the Accessibility pane, use System & App Protection Override: [the configuration guide](configuration.md#macos-permissions) explains which pane applies to your macOS version, including that macOS 27.0 to 27.2 may name it differently, which has not been checked. Whether its **+** button accepts the launcher's path has not yet been checked on a real Mac by this project.
 

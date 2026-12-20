@@ -27,7 +27,6 @@ import (
 )
 
 const (
-	serverLabel        = "com.swade1987.whatsapp-mcp.server"
 	troubleshootingURL = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
 	protocolVersionHdr = "Mcp-Protocol-Version"
 )
@@ -167,7 +166,7 @@ func (b *bridge) explain(err error) string {
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return fmt.Sprintf("the whatsapp-mcp server is not running at %s. Start it with "+
 			"`launchctl kickstart -k gui/%d/%s`, or run `whatsapp-mcp setup` if it was never installed, "+
-			"then try again. See %s", b.addr, os.Getuid(), serverLabel, troubleshootingURL)
+			"then try again. See %s", b.addr, os.Getuid(), localhttp.ServerLabel, troubleshootingURL)
 	default:
 		return fmt.Sprintf("whatsapp-mcp could not reach its server at %s: %v. See %s", b.addr, err, troubleshootingURL)
 	}

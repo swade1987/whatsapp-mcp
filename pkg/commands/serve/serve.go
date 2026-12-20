@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/swade1987/whatsapp-mcp/pkg/common"
 	"github.com/swade1987/whatsapp-mcp/pkg/draft"
 	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
+	"github.com/swade1987/whatsapp-mcp/pkg/macos"
 	"github.com/swade1987/whatsapp-mcp/pkg/store"
 	"github.com/swade1987/whatsapp-mcp/pkg/transcribe"
 )
@@ -67,7 +69,7 @@ func Execute(c *cli.Context) error {
 	}
 	defer func() { _ = tr.Close() }()
 
-	env := draftEnv(c.String("state-dir"))
+	env := draftEnv(c.String("state-dir"), permissionHint(macos.CurrentDraftingPermission(ctx), ""))
 	drafter := draft.New(st, env)
 	q, err := draft.OpenQueue(c.String("state-dir"), &env, func() (*draft.Drafter, error) { return drafter, nil })
 	if err != nil {
@@ -106,7 +108,7 @@ func executeHTTP(ctx context.Context, c *cli.Context) error {
 	defer func() { _ = tr.Close() }()
 
 	s := &Server{Voice: tr}
-	env := draftEnv(state)
+	env := draftEnv(state, permissionHint(macos.CurrentDraftingPermission(ctx), LauncherPath(state)))
 	lazy := newLazyStore(c.String("container-dir"), LauncherPath(state), s, env)
 	defer lazy.Close()
 	q, err := draft.OpenQueue(state, &env, lazy.Drafter)
@@ -136,10 +138,25 @@ func newTranscriber(state string) (*transcribe.Transcriber, error) {
 	return tr, nil
 }
 
-func draftEnv(state string) draft.Env {
+// draftEnv is the drafting environment for state, refusing a draft macOS does not permit with hint.
+func draftEnv(state, hint string) draft.Env {
 	env := draft.DefaultEnv()
 	env.LockPath = filepath.Join(state, "draft.lock")
+	env.PermissionHint = hint
 	return env
+}
+
+// permissionHint is what a draft is refused with when macOS does not let the server use the drafting
+// permission, which this macOS calls permission. launcher is the server launcher that holds the
+// permission over HTTP, or "" over stdio, where the app running the client holds it.
+func permissionHint(permission, launcher string) string {
+	if launcher == "" {
+		return fmt.Sprintf("this server may not use %[1]s: grant %[1]s to the app that runs your MCP client "+
+			"(System Settings > Privacy & Security > %[1]s), restart it, then try again", permission)
+	}
+	return fmt.Sprintf("this server may not use %[1]s: grant %[1]s to the server launcher %[2]s "+
+		"(System Settings > Privacy & Security > %[1]s), then restart the server with "+
+		"`launchctl kickstart -k gui/%[3]d/%[4]s` and try again", permission, launcher, os.Getuid(), localhttp.ServerLabel)
 }
 
 // queueStopWait bounds how long serve waits, once stopping, for the draft queue's worker to finish

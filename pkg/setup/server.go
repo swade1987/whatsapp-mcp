@@ -10,7 +10,7 @@ import (
 )
 
 // ServerAgentLabel is the launchd label of the job that keeps the HTTP server running.
-const ServerAgentLabel = "com.swade1987.whatsapp-mcp.server"
+const ServerAgentLabel = localhttp.ServerLabel
 
 var serverAgent = &agent{
 	label: ServerAgentLabel, launcher: localhttp.LauncherName, log: "server.log",

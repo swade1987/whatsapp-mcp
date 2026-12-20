@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -223,4 +224,22 @@ func TestHTTPOnlyServesMCPPath(t *testing.T) {
 	url := newHTTPServer(t)
 	code, _ := post(t, strings.TrimSuffix(url, MCPPath)+"/other", nil)
 	require.Equal(t, http.StatusNotFound, code)
+}
+
+// TestPermissionHint: the drafting refusal names who holds the drafting permission and what this
+// macOS calls it. Over HTTP that is the server launcher, restarted with launchctl; over stdio it is
+// the app that runs the client, and before macOS 27.3 the stdio wording is the drafter's default.
+func TestPermissionHint(t *testing.T) {
+	const sapo = "System & App Protection Override"
+	launcher := "/Users/someone/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server"
+	got := permissionHint(sapo, launcher)
+	require.Equal(t, "this server may not use "+sapo+": grant "+sapo+" to the server launcher "+launcher+
+		" (System Settings > Privacy & Security > "+sapo+"), then restart the server with `launchctl kickstart -k "+
+		fmt.Sprintf("gui/%d/com.swade1987.whatsapp-mcp.server", os.Getuid())+"` and try again", got)
+	require.NotContains(t, got, "Accessibility")
+
+	require.Equal(t, "this server may not use "+sapo+": grant "+sapo+" to the app that runs your MCP client "+
+		"(System Settings > Privacy & Security > "+sapo+"), restart it, then try again", permissionHint(sapo, ""))
+	require.Equal(t, "this server may not use Accessibility: grant Accessibility to the app that runs your MCP client "+
+		"(System Settings > Privacy & Security > Accessibility), restart it, then try again", permissionHint("Accessibility", ""))
 }
