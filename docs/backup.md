@@ -50,7 +50,7 @@ For the backup, setup does three things (`pkg/setup/backup.go`):
 
 From a clone of this repository, `make backup-agent` runs `make install` and then `whatsapp-mcp setup --skip-model --skip-clients`.
 
-Setup's local server step runs whatever you skip, so each `whatsapp-mcp setup` command on this page also installs or restarts the local server. If you set up with `--stdio` and want no server, add `--stdio` to them.
+The skip flags do not cover setup's local server step, so each `whatsapp-mcp setup` command on this page also restarts the local server if it is installed. If you set up with `--stdio`, add `--stdio` to them too, so that setup does not install the server.
 
 The job runs once as soon as it is loaded and then every hour (`StartInterval` 3600 in the plist). Because it is a LaunchAgent, it runs only while you are logged in.
 

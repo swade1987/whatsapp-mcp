@@ -62,10 +62,10 @@ These are the exact changes setup makes. In each example, replace `/opt/homebrew
 Register the server in user scope, so it is available in every project:
 
 ```console
-claude mcp add-json --scope user whatsapp '{"type":"http","url":"http://127.0.0.1:47613/mcp","headersHelper":"/opt/homebrew/bin/whatsapp-mcp headers"}'
+claude mcp add-json --scope user whatsapp '{"type":"http","url":"http://127.0.0.1:47613/mcp","headersHelper":"'\''/opt/homebrew/bin/whatsapp-mcp'\'' headers"}'
 ```
 
-If your path contains a space, setup puts it in single quotes inside `headersHelper`, so the command still works when it is run through a shell.
+Setup always puts the path in single quotes inside `headersHelper`, so the command still works when it is run through a shell and the path contains a space. The registered value is `'/opt/homebrew/bin/whatsapp-mcp' headers`; the `'\''` sequences above are how a shell writes a single quote inside a single-quoted argument.
 
 Check it with `claude mcp get whatsapp`. Claude Code reads the change when a session starts, so start a new session; sessions already running do not see it.
 
@@ -128,7 +128,7 @@ Setup changes only the `whatsapp` entry in Claude Desktop's and Cursor's files, 
 - An entry whose `args` are exactly `["serve"]` becomes `["connect"]`, and with `--stdio`, exactly `["connect"]` becomes `["serve"]`.
 - Before it first rewrites an existing file, it copies it to the same name with `.bak` added, for example `claude_desktop_config.json.bak`. An existing `.bak` is never overwritten, so it always holds the file as it was before setup first changed it. Restoring it also undoes any change you made to the file since then.
 - A rewritten file has its keys sorted and is indented with two spaces.
-- It does not change a file it cannot read as JSON, including JSON with comments or trailing commas, or a `whatsapp` entry that has a `url`, `args` that start with neither subcommand, or `serve` followed by more arguments. It reports the problem and leaves the file as it was; for `serve` with more arguments, remove the entry and run setup again, or keep it with `--stdio`.
+- It does not change a file it cannot read as JSON, including JSON with comments or trailing commas, or a `whatsapp` entry that has a `url`, `args` that start with neither subcommand, or the other subcommand followed by more arguments (`serve` and more, or with `--stdio`, `connect` and more). It reports the problem and leaves the file as it was; remove the entry and run setup again, or run setup the other way (with or without `--stdio`) to keep it.
 
 For Claude Code, setup switches a user-scope entry that runs exactly `serve`, or nothing, with no environment variables. It leaves any other entry alone and says how to replace it, or to keep it with `--stdio`.
 
@@ -176,7 +176,7 @@ macOS permissions
 whatsapp-mcp needs two macOS permissions:
 
 - **Full Disk Access**, to read WhatsApp's database. macOS protects the folder WhatsApp keeps it in, `~/Library/Group Containers/group.net.whatsapp.WhatsApp.shared`. Without it, every tool fails: the local server keeps running and answers each tool call with an error naming the launcher, and with `--stdio` the server stops at startup.
-- **System & App Protection Override** on macOS 27.3 and later, called **Accessibility** before, to place drafts. `draft_message` finds WhatsApp's message box and sets its text through the macOS Accessibility API ([the safety model](safety.md#it-never-sends) lists exactly what it touches). Reading works without it. From macOS 27.3, the Accessibility pane lists only assistive apps such as screen readers, and programs that control other apps are added under System & App Protection Override instead. What macOS 27.0 to 27.2 call this pane has not been checked by this project.
+- **System & App Protection Override** on macOS 27.3 and later, called **Accessibility** before, to place drafts. `draft_message` finds WhatsApp's message box and sets its text through the macOS Accessibility API ([the safety model](safety.md#it-never-sends) lists exactly what it touches). Reading works without it. From macOS 27.3, the Accessibility pane lists only assistive apps such as screen readers, and programs that control other apps are added under System & App Protection Override instead. What macOS 27.0 to 27.2 call this pane has not been checked by this project ([#159](https://github.com/swade1987/whatsapp-mcp/issues/159)).
 
 ### Which program needs them
 
@@ -200,8 +200,8 @@ Setup's list of next steps names the right program for each permission. It canno
 ### Granting Full Disk Access
 
 1. Open System Settings > Privacy & Security > Full Disk Access.
-2. Click **+** and authenticate if asked.
-3. For a launcher, press **Command-Shift-G**, paste its path (`~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server`, or `whatsapp-mcp-backup` for the backup), and click **Open**. For an app, choose it in Applications (terminal apps such as Terminal are in Applications > Utilities). If it is already listed, turn its switch on instead.
+2. If the launcher or app is already listed, turn its switch on and stop here. Otherwise click **+** and authenticate if asked.
+3. For a launcher, press **Command-Shift-G**, paste its path (`~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server`, or `whatsapp-mcp-backup` for the backup), and click **Open**. For an app, choose it in Applications (terminal apps such as Terminal are in Applications > Utilities).
 4. Make sure its switch is on.
 
 ### Granting System & App Protection Override or Accessibility

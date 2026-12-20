@@ -9,7 +9,7 @@ Where errors appear
 -------------------
 
 - **Tool errors** (a refused draft, a chat that cannot be found) come back to your AI assistant as the result of the tool call. Most clients show them in the conversation.
-- **Local server errors** go to `~/Library/Application Support/whatsapp-mcp/server.log`, as JSON lines; a server that stopped writes one with `"msg":"application error"`. launchd starts it again, so the same line can repeat. Your client sees a server that is not running; see [The local server](#the-local-server).
+- **Local server errors** go to `~/Library/Application Support/whatsapp-mcp/server.log`, mostly as JSON lines. A server that stopped usually writes one with `"msg":"application error"`; one that refused to start because of its token file or its address writes a plain line starting `whatsapp-mcp serve:` instead. launchd starts it again, so the same line can repeat. Your client sees a server that is not running; see [The local server](#the-local-server).
 - **Bridge errors** (`whatsapp-mcp connect`, which Claude Desktop and Cursor run) come back to your assistant as the error for the request that failed, and also go to the client's MCP server log. Each ends with a link to this page.
 - **Startup errors**, with `--stdio`, stop `whatsapp-mcp serve` before your client can use it. The client then reports that the server failed to start or disconnected, and the reason is in the client's MCP server log as a JSON line with `"msg":"application error"`. Where that log lives depends on the client; see [the configuration guide](configuration.md).
 - **Backup errors** go to `~/Library/Application Support/whatsapp-mcp/backup.log` and to the `backup_runs` table in the backup. See [the backup guide](backup.md#checking-it-is-working).
@@ -89,7 +89,7 @@ launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server
 
 With `--stdio`, add the app that runs your MCP client in the same pane instead, switch it on, then quit and reopen the app so it picks up the new grant.
 
-On macOS 27.3 and later, the Accessibility pane offers no way to add a program, because it lists only assistive apps such as screen readers. If you cannot add whatsapp-mcp there, use System & App Protection Override. Whether its **+** button accepts the launcher's path has not yet been checked on a real Mac by this project.
+If you cannot add whatsapp-mcp to the Accessibility pane, use System & App Protection Override: [the configuration guide](configuration.md#macos-permissions) explains which pane applies to your macOS version, including that macOS 27.0 to 27.2 may name it differently, which has not been checked. Whether its **+** button accepts the launcher's path has not yet been checked on a real Mac by this project.
 
 ### The backup fails: Full Disk Access
 
@@ -136,7 +136,7 @@ no HTTP token in <home>/Library/Application Support/whatsapp-mcp: run `whatsapp-
 
 ### The token file is refused
 
-The bridge and `whatsapp-mcp headers` refuse a token file that something other than whatsapp-mcp may have written or read. The message names the file and the reason, then says what to do:
+The bridge, `whatsapp-mcp headers` and the server itself refuse a token file that something other than whatsapp-mcp may have written or read. The server then writes the message to `server.log`, starting `whatsapp-mcp serve:`, and stops; launchd keeps restarting it, so clients find it not running until the file is fixed. The message names the file and the reason, then says what to do:
 
 | The message contains | Fix |
 |---|---|
@@ -167,7 +167,7 @@ In `server.log`:
 "msg":"application error","error":"listen on 127.0.0.1:47613: listen tcp 127.0.0.1:47613: bind: address already in use"
 ```
 
-**What it means:** another program is listening on port 47613, so the server cannot start. launchd keeps trying. Depending on what the other program does, clients report that the server is not running, that it refused the token, or that whatsapp-mcp `could not reach its server`.
+**What it means:** another program is listening on port 47613, so the server cannot start. launchd keeps trying. Depending on what the other program does, clients report that the server refused the token, or that whatsapp-mcp `could not reach its server`.
 
 **Fix:** find the program:
 
@@ -205,6 +205,8 @@ Then start a new Claude Code session.
 | Message | Fix |
 |---|---|
 | `Server: failed: the launcher whatsapp-mcp-backup, which the server job runs, was not found next to <path>. ...` | The install has no launcher, for example a binary copied by hand. Install with Homebrew, or with `make install` from a clone, then run setup again. Or run setup with `--stdio`. |
+| ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the launcher and job file were removed so nothing is half-installed, run setup again`` | launchd would not load the job. Run setup again; if it fails the same way, the text after `failed twice:` says why. |
+| ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the job is installed and will start at your next login, or load it now with `launchctl bootstrap gui/<uid> '<plist>'` `` | Run the command in the message, or log out and in. Your existing launcher was kept, with its permissions. |
 | ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | Run that command. The permission steps are still listed. |
 | `Claude Code: failed: the whatsapp server registered with Claude Code ... so setup left it alone. ...` | Your Claude Code entry has arguments or environment variables that switching would lose. Run `claude mcp remove whatsapp -s user` and setup again to use the local server, or run setup with `--stdio` to keep it. |
 

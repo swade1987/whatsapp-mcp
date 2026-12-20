@@ -106,20 +106,28 @@ sequenceDiagram
 
     C->>B: tools/call list_chats (stdio)
     B->>T: Read the token (refused if others can read the file)
-    alt No token, or nothing listening, or the token refused (401)
+    alt No token, or the file is refused
         B-->>C: Error saying what to run, with a link to troubleshooting
     else
         B->>S: POST /mcp with the token in an Authorization header
-        Note over S: Refuse (403) a request with Origin or Sec-Fetch-Site, or another Host
-        Note over S: Refuse (401) a missing or wrong token
-        S->>DB: Open WhatsApp's data, if not yet open
-        alt Full Disk Access is missing
-            S-->>B: Tool error naming the launcher and the permission
-        else
-            S->>DB: Query
-            S-->>B: Result
+        alt Nothing listening
+            B-->>C: Error saying how to start the server
+        else Request with Origin or Sec-Fetch-Site, or another Host
+            S-->>B: 403
+            B-->>C: Error
+        else Missing or wrong token
+            S-->>B: 401
+            B-->>C: Error saying to run setup
+        else Admitted
+            S->>DB: Open WhatsApp's data, if not yet open
+            alt Full Disk Access is missing
+                S-->>B: Tool error naming the launcher and the permission
+            else
+                S->>DB: Query
+                S-->>B: Result
+            end
+            B-->>C: The server's reply (stdio)
         end
-        B-->>C: The server's reply (stdio)
     end
 ```
 

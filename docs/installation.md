@@ -66,11 +66,13 @@ The hourly backup can also copy each photo WhatsApp has downloaded into a folder
 whatsapp-mcp setup --backup-photos
 ```
 
-To turn it on later, add the skip flags so that setup only changes this setting and does not repeat its other steps, such as downloading the model if you left it out the first time:
+To turn it on later, add the skip flags so that setup does not repeat its model, client and backup steps, such as downloading the model if you left it out the first time:
 
 ```console
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
 ```
+
+The skip flags do not cover setup's local server step, so this command also restarts the local server if it is installed. If you set up with `--stdio`, add `--stdio` too, so that setup does not install the server.
 
 Setup prints a line saying whether backups copy photos and where. Photos are copied by the hourly backup once its launcher has Full Disk Access, which the next section covers. To see the first photos arrive, follow [Check photos are being copied](backup.md#check-photos-are-being-copied). [The backup guide](backup.md#photos) also explains how to choose another folder, how to turn copying off, and what gets copied.
 
@@ -88,7 +90,7 @@ On macOS 27.3, after a first setup with all three clients, the **What to do next
 5. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
 6. Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again.
 
-Setup prints your own user name in place of `<you>` and your user ID in place of `<uid>`. Command-Shift-G is needed because the launchers are in a hidden folder. Apps that control other apps no longer appear under Accessibility from macOS 27.3, which is why the second pane has a new name.
+Setup prints your own user name in place of `<you>` and your user ID in place of `<uid>`. Command-Shift-G is needed because the launchers are in a hidden folder. [The configuration guide](configuration.md#macos-permissions) explains why the pane's name changed in macOS 27.3; what macOS 27.0 to 27.2 call it has not been checked.
 
 Before macOS 27.3, step 1 reads "Give the server launcher Full Disk Access and Accessibility: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server` and choose Open, then make sure its switch is on. Then do the same in Privacy & Security > Accessibility. Until you do, your clients cannot read WhatsApp or place drafts." If setup cannot read the macOS version, it names the permission "System & App Protection Override (called Accessibility before macOS 27.3)".
 
@@ -161,7 +163,7 @@ The first backup after an upgrade updates the backup's format by itself if the n
 
 Before the local server, each client ran whatsapp-mcp itself, so the permissions went to the app that ran it: your terminal app for Claude Code, and Claude or Cursor themselves. After you upgrade, run `whatsapp-mcp setup`. It moves each client entry it set up before over to the local server and says so ("switched from running whatsapp-mcp itself to the local server"). Then grant the server launcher its permissions as in [Grant the macOS permissions](#grant-the-macos-permissions).
 
-When setup switched a client, its list ends with a line naming the apps that no longer need Full Disk Access or the drafting permission for whatsapp-mcp. In System Settings > Privacy & Security, select each one in Full Disk Access, and in System & App Protection Override or Accessibility, and click **−**, unless something else needs it. Your terminal often does.
+When setup switched a client, its list includes a line naming the apps that no longer need Full Disk Access or the drafting permission for whatsapp-mcp. In System Settings > Privacy & Security, select each one in Full Disk Access, and in System & App Protection Override or Accessibility, and click **−**, unless something else needs it. Your terminal often does.
 
 Setup leaves alone a client entry it did not write in the usual shape, such as a Claude Code entry with extra arguments or environment variables, and says how to replace it. [The configuration guide](configuration.md#how-setup-edits-the-json-files) has the rules.
 
