@@ -9,7 +9,9 @@ Where errors appear
 -------------------
 
 - **Tool errors** (a refused draft, a chat that cannot be found) come back to your AI assistant as the result of the tool call. Most clients show them in the conversation.
-- **Startup errors** stop `whatsapp-mcp serve` before your client can use it. The client then reports that the server failed to start or disconnected, and the reason is in the client's MCP server log as a JSON line with `"msg":"application error"`. Where that log lives depends on the client; see [the configuration guide](configuration.md).
+- **Local server errors** go to `~/Library/Application Support/whatsapp-mcp/server.log`, as JSON lines; a server that stopped writes one with `"msg":"application error"`. launchd starts it again, so the same line can repeat. Your client sees a server that is not running; see [The local server](#the-local-server).
+- **Bridge errors** (`whatsapp-mcp connect`, which Claude Desktop and Cursor run) come back to your assistant as the error for the request that failed, and also go to the client's MCP server log. Each ends with a link to this page.
+- **Startup errors**, with `--stdio`, stop `whatsapp-mcp serve` before your client can use it. The client then reports that the server failed to start or disconnected, and the reason is in the client's MCP server log as a JSON line with `"msg":"application error"`. Where that log lives depends on the client; see [the configuration guide](configuration.md).
 - **Backup errors** go to `~/Library/Application Support/whatsapp-mcp/backup.log` and to the `backup_runs` table in the backup. See [the backup guide](backup.md#checking-it-is-working).
 
 Installing
@@ -33,13 +35,27 @@ Or turn Homebrew's automatic update back on (unset `HOMEBREW_NO_AUTO_UPDATE`) an
 Permissions
 -----------
 
-macOS grants Full Disk Access and Accessibility to an app, and whatsapp-mcp runs with whatever its parent app holds. For the MCP server, that is the app that runs your MCP client: your terminal app for a command-line client such as Claude Code, or the client app itself for Claude Desktop or Cursor. For the hourly backup, it is the backup launcher. [The configuration guide](configuration.md) has the details for each client.
+macOS grants Full Disk Access and the drafting permission (System & App Protection Override on macOS 27.3 and later, Accessibility before) to the program responsible for whatsapp-mcp, and whatsapp-mcp runs with whatever that program holds. For the local server, that is the server launcher, `whatsapp-mcp-server`. With `--stdio`, it is the app that runs your MCP client: your terminal app for a command-line client such as Claude Code, or the client app itself for Claude Desktop or Cursor. For the hourly backup, it is the backup launcher. [The configuration guide](configuration.md#macos-permissions) has the details.
+
+### A tool fails: Full Disk Access is missing for the server
+
+```text
+cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server in System Settings > Privacy & Security > Full Disk Access; the next tool call picks it up, with no restart: whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite: operation not permitted
+```
+
+**What it means:** the local server is running, but its launcher does not have Full Disk Access, so macOS refuses to let it open WhatsApp's database. Every tool returns this error until it does. The server keeps running and tries again at each tool call.
+
+**Fix:** grant Full Disk Access to the launcher at the path in the message: in System Settings > Privacy & Security > Full Disk Access, click **+**, press Command-Shift-G, paste the path and choose **Open**, then make sure its switch is on. If it is already listed, check that its switch is on. The message says the next tool call picks the grant up; this has not yet been checked on a real Mac, so if it does not, restart the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`.
+
+A grant stops working when the launcher file is replaced, so if you deleted and recreated it, grant the new one and remove the old entry.
 
 ### The server does not start: "operation not permitted"
 
 ```text
 whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.WhatsApp.shared/ChatStorage.sqlite: operation not permitted
 ```
+
+This one happens with `--stdio`.
 
 **What it means:** the app that runs your MCP client does not have Full Disk Access, so macOS refuses to let the server open WhatsApp's database. The server stops, and none of the tools work.
 
@@ -53,17 +69,27 @@ whatsapp database: open <home>/Library/Group Containers/group.net.whatsapp.Whats
 
 **What it means:** WhatsApp's database is not where the WhatsApp app for Mac keeps it. Usually the app is not installed, or it has never been opened and signed in on this Mac user account.
 
-**Fix:** install the WhatsApp app for Mac, open it, sign in and let it load your chats, then restart your MCP client. WhatsApp Web and other WhatsApp clients do not work; see [the limitations page](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web). If you pass `--container-dir` to `serve`, check that the path is right.
+With the local server, the same message comes back from each tool call instead, and the server keeps running.
 
-### Drafting fails: Accessibility
+**Fix:** install the WhatsApp app for Mac, open it, sign in and let it load your chats, then restart your MCP client (with `--stdio`) or try the tool again. WhatsApp Web and other WhatsApp clients do not work; see [the limitations page](limitations.md#only-the-whatsapp-app-for-mac-not-whatsapp-web). If you pass `--container-dir` to `serve`, check that the path is right.
+
+### Drafting fails: the drafting permission is missing
 
 ```text
 this server may not use Accessibility: grant Accessibility to the app that runs your MCP client (System Settings > Privacy & Security > Accessibility), restart it, then try again
 ```
 
-**What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box.
+**What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box. The message predates the local server, so it names the wrong place in two ways: with the local server, the permission belongs to the server launcher, not to your client's app; and on macOS 27.3 and later, the pane is called System & App Protection Override.
 
-**Fix:** do what the message says. Add the app that runs your MCP client in System Settings > Privacy & Security > Accessibility, switch it on, then quit and reopen the app so it picks up the new grant.
+**Fix:** with the local server, in System Settings > Privacy & Security > System & App Protection Override (Accessibility before macOS 27.3), click **+**, press Command-Shift-G, paste `~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server` and choose **Open**, then make sure its switch is on. Then restart the server:
+
+```console
+launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server
+```
+
+With `--stdio`, add the app that runs your MCP client in the same pane instead, switch it on, then quit and reopen the app so it picks up the new grant.
+
+On macOS 27.3 and later, the Accessibility pane offers no way to add a program, because it lists only assistive apps such as screen readers. If you cannot add whatsapp-mcp there, use System & App Protection Override. Whether its **+** button accepts the launcher's path has not yet been checked on a real Mac by this project.
 
 ### The backup fails: Full Disk Access
 
@@ -74,6 +100,113 @@ cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <hom
 **What it means:** the hourly backup job's launcher has no Full Disk Access grant. A launchd job does not inherit your terminal's or MCP client's grant. A grant also stops working when the launcher file is rebuilt, moved or replaced.
 
 **Fix:** grant Full Disk Access to the launcher at the path in the message, as described in [the backup guide](backup.md#granting-full-disk-access-to-the-launcher), then run the job once to check: `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.backup` (or `make backup-now` from a clone of this repository).
+
+The local server
+----------------
+
+These errors are about reaching the local server. Start with these two checks from [the installation guide](installation.md#check-that-it-works): `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.server` shows whether launchd is running it, and the end of `~/Library/Application Support/whatsapp-mcp/server.log` shows why it stopped, if it did.
+
+### The server is not running
+
+```text
+the whatsapp-mcp server is not running at 127.0.0.1:47613. Start it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server`, or run `whatsapp-mcp setup` if it was never installed, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+```
+
+**What it means:** the bridge found nothing listening at the server's address. The server job was never installed, was removed (for example by `whatsapp-mcp setup --stdio`), or the server keeps stopping. Claude Code cannot connect either, for the same reason.
+
+**Fix:** run the command in the message, which starts the server, or restarts it. If `launchctl` says it cannot find the service, run `whatsapp-mcp setup`. If the server starts and stops again, the last lines of `server.log` say why; the entries below cover the usual reasons. Then try the request again: the bridge needs no restart.
+
+### No token
+
+From the bridge:
+
+```text
+whatsapp-mcp could not read the HTTP token: open <home>/Library/Application Support/whatsapp-mcp/http-token: no such file or directory. Run `whatsapp-mcp setup` to create the token, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+```
+
+From `whatsapp-mcp headers`, which Claude Code runs:
+
+```text
+no HTTP token in <home>/Library/Application Support/whatsapp-mcp: run `whatsapp-mcp setup` to create one: open <home>/Library/Application Support/whatsapp-mcp/http-token: no such file or directory
+```
+
+**What it means:** the token file is missing, usually because setup has only ever run with `--stdio`, or has not run since the token or the state directory was deleted. Neither command creates a token.
+
+**Fix:** run `whatsapp-mcp setup`. It creates the token and restarts the server, which reads it at startup.
+
+### The token file is refused
+
+The bridge and `whatsapp-mcp headers` refuse a token file that something other than whatsapp-mcp may have written or read. The message names the file and the reason, then says what to do:
+
+| The message contains | Fix |
+|---|---|
+| ``can be read by other users (mode <mode>); run `whatsapp-mcp setup` to replace it with a new token`` | Run `whatsapp-mcp setup`. It replaces the token, because one that others could read may have been seen. |
+| ``does not hold a whatsapp-mcp token; run `whatsapp-mcp setup` to replace it with a new token`` | Run `whatsapp-mcp setup`. |
+| ``is not a regular file; remove it, then run `whatsapp-mcp setup` to make a new token`` | It is a link, folder or other special file. Look at what it is, remove it, then run setup. |
+| ``is not owned by you; remove it, then run `whatsapp-mcp setup` to make a new token`` | Another user's file is in your state directory. Find out how it got there, remove it, then run setup. |
+
+Setup leaves the last two alone, and reports `Token: failed` with the same message.
+
+### The server refused the token
+
+```text
+the whatsapp-mcp server at 127.0.0.1:47613 refused this app's token. Run `whatsapp-mcp setup` to make the token and the server match, then try again. See https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+```
+
+A request made by hand, such as the `curl` check in [the installation guide](installation.md#check-that-it-works), gets HTTP status 401 and `missing or wrong bearer token` instead.
+
+**What it means:** the server answered, but not with the token in the file. The server reads the token only when it starts, so the file changed after the server started, or something other than the whatsapp-mcp server is listening on the port (see [The port is already in use](#the-port-is-already-in-use)).
+
+**Fix:** run `whatsapp-mcp setup`, which restarts the server with the token in the file. If the error comes back, check the port.
+
+### The port is already in use
+
+In `server.log`:
+
+```text
+"msg":"application error","error":"listen on 127.0.0.1:47613: listen tcp 127.0.0.1:47613: bind: address already in use"
+```
+
+**What it means:** another program is listening on port 47613, so the server cannot start. launchd keeps trying. Depending on what the other program does, clients report that the server is not running, that it refused the token, or that whatsapp-mcp `could not reach its server`.
+
+**Fix:** find the program:
+
+```console
+lsof -nP -iTCP:47613 -sTCP:LISTEN
+```
+
+If it is an earlier `whatsapp-mcp serve --http` you started yourself, stop it. Otherwise stop or reconfigure the other program. The server job always uses port 47613, so there is no setting to move it. Then start the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`. Until you do, any program listening on that port receives the token from your clients; see [the safety model](safety.md#the-local-server).
+
+### `whatsapp-mcp-server: target <path> not found. ...`
+
+The full message, in `server.log`, ends with: ``Put whatsapp-mcp back at that path, or delete this launcher, run `whatsapp-mcp setup` again, and give the new launcher Full Disk Access, and System & App Protection Override (Accessibility before macOS 27.3).``
+
+**What it means:** the server launcher could not find `whatsapp-mcp` at the path it was built with, usually because `whatsapp-mcp` was moved or installed somewhere else, for example after moving from `make install` to Homebrew. A message that starts `whatsapp-mcp-server: target not set` means the launcher was built without that path, for example with a plain `go build`.
+
+**Fix:** put `whatsapp-mcp` back at that path. If it now lives somewhere else for good, replace the launcher: delete `~/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server`, run `whatsapp-mcp setup`, grant the new launcher both permissions, and remove the old entries from the two settings panes. Setup keeps an existing launcher, so it must be deleted first. The backup launcher needs the same; see [Backup job](#backup-job).
+
+### Claude Code cannot connect after whatsapp-mcp moved
+
+Setup says `Claude Code: unchanged`, but `/mcp` in Claude Code shows `whatsapp` failing to connect, and the server itself is running.
+
+**What it means:** Claude Code's entry runs `whatsapp-mcp headers` from the path whatsapp-mcp had when setup added it. `claude mcp get` does not show that command, so setup cannot see that the path is out of date, and leaves the entry alone because its URL is right.
+
+**Fix:** remove the entry and let setup add it again with the current path:
+
+```console
+claude mcp remove whatsapp -s user
+whatsapp-mcp setup
+```
+
+Then start a new Claude Code session.
+
+### Setup cannot install the server
+
+| Message | Fix |
+|---|---|
+| `Server: failed: the launcher whatsapp-mcp-backup, which the server job runs, was not found next to <path>. ...` | The install has no launcher, for example a binary copied by hand. Install with Homebrew, or with `make install` from a clone, then run setup again. Or run setup with `--stdio`. |
+| ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | Run that command. The permission steps are still listed. |
+| `Claude Code: failed: the whatsapp server registered with Claude Code ... so setup left it alone. ...` | Your Claude Code entry has arguments or environment variables that switching would lose. Run `claude mcp remove whatsapp -s user` and setup again to use the local server, or run setup with `--stdio` to keep it. |
 
 Voice notes
 -----------
@@ -89,7 +222,7 @@ The rest start with `unavailable:` and give a reason.
 
 **What it means:** the server could not find `ffmpeg` or `whisper-cli` on the `PATH` it was started with. The tools may not be installed, or your MCP client may start the server with a shorter `PATH` than your terminal has. Apps opened from the Dock or Finder often do not include Homebrew's `/opt/homebrew/bin`.
 
-**Fix:** install the tools with `brew install ffmpeg whisper.cpp`. If they are installed and the error persists, set `PATH` for the server in your client's configuration so it includes the directory `which ffmpeg` prints; see [the configuration guide](configuration.md). Then restart the client.
+**Fix:** install the tools with `brew install ffmpeg whisper.cpp`. The local server looks in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`, so tools installed with Homebrew are found. With `--stdio`, if they are installed and the error persists, set `PATH` for the server in your client's configuration so it includes the directory `which ffmpeg` prints; see [the configuration guide](configuration.md#setting-path-and-other-environment-variables). Then restart the client.
 
 ### "unavailable: whisper model not found at \<path\>"
 
@@ -141,7 +274,7 @@ A queued draft is placed by itself as soon as it safely can be, which may take s
 | `waiting to read the chat: <error>` | whatsapp-mcp could not read the chat's newest message from WhatsApp's database. It tries again on its own. |
 | `try <n> of 3 failed, and it is tried again: <message>` | WhatsApp did not cooperate on one try, for example it did not open the chat in time. Nothing was set. After three tries the draft fails with the message. |
 | `placement was interrupted before anything was set; it is tried again` | The server stopped part-way, before anything was set. Nothing to do. |
-| Any reason, for a long time, with nothing in it that applies | Check that a whatsapp-mcp server is running: queued drafts move only while one is. Open your MCP client. See [the limitations page](limitations.md#queued-drafts-move-only-while-a-server-runs). |
+| Any reason, for a long time, with nothing in it that applies | Check that a whatsapp-mcp server is running: queued drafts move only while one is. With the local server, see [The local server](#the-local-server); with `--stdio`, open your MCP client. See [the limitations page](limitations.md#queued-drafts-move-only-while-a-server-runs). |
 
 ### A draft ended without being sent
 
@@ -196,7 +329,7 @@ From `draft_message`, these are errors and nothing is queued. For a draft alread
 | `WhatsApp is not running: ask the user to open WhatsApp, then try again` | Open the WhatsApp app for Mac. |
 | `WhatsApp has no window open: ask the user to open a WhatsApp window (Window menu, or its Dock icon), then try again` | Open a WhatsApp window. It can stay behind other windows. |
 | `WhatsApp isn't showing its chat list (it may be locked or on another screen); open or unlock it and ask again` | Unlock WhatsApp if you use Lock App, and go back to the main chat list. |
-| `this server may not use Accessibility: ...` | See [Drafting fails: Accessibility](#drafting-fails-accessibility). |
+| `this server may not use Accessibility: ...` | See [Drafting fails: the drafting permission is missing](#drafting-fails-the-drafting-permission-is-missing). |
 
 On macOS 26, earlier versions of whatsapp-mcp did not recognise how macOS reports the frontmost app, so they refused every draft with `the frontmost app cannot be determined (it may be WhatsApp) and the Mac was used <n> s ago, ...`, whichever app was in front. If you see that message, update whatsapp-mcp.
 
@@ -350,11 +483,11 @@ The [bug report form](https://github.com/swade1987/whatsapp-mcp/issues/new?templ
 1. **whatsapp-mcp version:** the output of `whatsapp-mcp --version`.
 2. **macOS version:** Apple menu > About This Mac, or `sw_vers -productVersion`.
 3. **WhatsApp desktop version:** WhatsApp menu > About WhatsApp.
-4. **MCP client:** which one runs the server, and its version.
+4. **MCP client:** which one, its version, and whether you use the local server (the default) or `--stdio`.
 5. **What happened:** the exact error or refusal message, copied in full. The messages on this page are matched by their wording, so a paraphrase makes the cause harder to find.
 6. **Steps to reproduce:** what you or the assistant did, ideally starting from a fresh client session.
 7. **What you expected.**
-8. **Logs:** for the server, the lines from your MCP client's server log around the failure. For the backup, the last few lines of `~/Library/Application Support/whatsapp-mcp/backup.log`, the output of `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, and the latest rows of `backup_runs`:
+8. **Logs:** for the local server, the last lines of `~/Library/Application Support/whatsapp-mcp/server.log` and the output of `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.server`; with `--stdio`, or for the bridge, the lines from your MCP client's server log around the failure. For the backup, the last few lines of `~/Library/Application Support/whatsapp-mcp/backup.log`, the output of `launchctl print gui/$(id -u)/com.swade1987.whatsapp-mcp.backup`, and the latest rows of `backup_runs`:
 
    ```console
    sqlite3 -readonly "file:$HOME/Library/Application Support/whatsapp-mcp/backup.sqlite?mode=ro" \
