@@ -367,7 +367,7 @@ From `draft_message`, these are errors and nothing is queued. For a draft alread
 | `WhatsApp is not running: ask the user to open WhatsApp, then try again` | Open the WhatsApp app for Mac. |
 | `WhatsApp has no window open: ask the user to open a WhatsApp window (Window menu, or its Dock icon), then try again` | Open a WhatsApp window. It can stay behind other windows. |
 | `WhatsApp isn't showing its chat list (it may be locked or on another screen); open or unlock it and ask again` | Unlock WhatsApp if you use Lock App, and go back to the main chat list. |
-| `this server may not use Accessibility: ...` | See [Drafting fails: the drafting permission is missing](#drafting-fails-the-drafting-permission-is-missing). |
+| `this server may not use <permission>: ...` | See [Drafting fails: the drafting permission is missing](#drafting-fails-the-drafting-permission-is-missing). |
 
 On macOS 26, earlier versions of whatsapp-mcp did not recognise how macOS reports the frontmost app, so they refused every draft with `the frontmost app cannot be determined (it may be WhatsApp) and the Mac was used <n> s ago, ...`, whichever app was in front. If you see that message, update whatsapp-mcp.
 
