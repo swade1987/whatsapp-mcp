@@ -12,10 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -30,6 +32,11 @@ const (
 	troubleshootingURL = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
 	protocolVersionHdr = "Mcp-Protocol-Version"
 )
+
+// notifyTimeout bounds how long forwarding one notification may take. Notifications are forwarded in
+// order on the loop that reads from the client, so one the server never answers would otherwise
+// hold up every later message.
+var notifyTimeout = 5 * time.Second
 
 // errUnauthorized is what the HTTP transport returns when the server refuses the token.
 var errUnauthorized = errors.New("the server refused the token")
@@ -66,7 +73,11 @@ func Run(ctx context.Context, local mcp.Transport, addr, stateDir string) error 
 	}
 	defer func() { _ = conn.Close() }()
 	b := &bridge{local: conn, addr: addr, stateDir: stateDir}
-	b.client = &http.Client{Transport: &authTransport{b: b, next: http.DefaultTransport}}
+	b.client = &http.Client{
+		Transport: &authTransport{b: b, next: http.DefaultTransport},
+		// The server never redirects; anything that does is not it, and must not be followed with the token.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	var calls sync.WaitGroup
@@ -133,14 +144,20 @@ func (b *bridge) call(ctx context.Context, req *jsonrpc.Request) {
 	}
 }
 
-// notify forwards a message that expects no reply. If it cannot be delivered it is dropped and logged.
+// notify forwards a message that expects no reply, giving up after notifyTimeout. If it cannot be
+// delivered it is dropped and logged.
 func (b *bridge) notify(ctx context.Context, msg jsonrpc.Message) {
+	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+	defer cancel()
 	remote, err := b.remote(ctx)
 	if err == nil {
 		err = remote.Write(ctx, msg)
 		_ = remote.Close()
 	}
-	if err != nil && ctx.Err() == nil {
+	switch {
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		zap.L().Warn("dropped a message the whatsapp-mcp server did not take within " + notifyTimeout.String())
+	case err != nil && ctx.Err() == nil:
 		zap.L().Warn("dropped a message the whatsapp-mcp server could not take", zap.String("why", b.explain(err)))
 	}
 }
@@ -153,22 +170,25 @@ func (b *bridge) fail(ctx context.Context, req *jsonrpc.Request, err error) {
 	b.write(ctx, &jsonrpc.Response{ID: req.ID, Error: &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: why}})
 }
 
-// explain turns a forwarding error into a message for the user.
+// explain turns a forwarding error into a message for the user, ending with a link to the
+// troubleshooting entry for it.
 func (b *bridge) explain(err error) string {
 	var te *tokenError
 	switch {
-	case errors.As(err, &te):
-		return fmt.Sprintf("whatsapp-mcp could not %v. Run `whatsapp-mcp setup` to create the token, then try again. See %s",
+	case errors.As(err, &te) && errors.Is(err, fs.ErrNotExist):
+		return fmt.Sprintf("whatsapp-mcp could not %v. Run `whatsapp-mcp setup` to create the token, then try again. See %s#no-token",
 			te, troubleshootingURL)
+	case errors.As(err, &te):
+		return fmt.Sprintf("whatsapp-mcp could not %v. Then try again. See %s#the-token-file-is-refused", te, troubleshootingURL)
 	case errors.Is(err, errUnauthorized):
 		return fmt.Sprintf("the whatsapp-mcp server at %s refused this app's token. Run `whatsapp-mcp setup` "+
-			"to make the token and the server match, then try again. See %s", b.addr, troubleshootingURL)
+			"to make the token and the server match, then try again. See %s#the-server-refused-the-token", b.addr, troubleshootingURL)
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return fmt.Sprintf("the whatsapp-mcp server is not running at %s. Start it with "+
 			"`launchctl kickstart -k gui/%d/%s`, or run `whatsapp-mcp setup` if it was never installed, "+
-			"then try again. See %s", b.addr, os.Getuid(), localhttp.ServerLabel, troubleshootingURL)
+			"then try again. See %s#the-server-is-not-running", b.addr, os.Getuid(), localhttp.ServerLabel, troubleshootingURL)
 	default:
-		return fmt.Sprintf("whatsapp-mcp could not reach its server at %s: %v. See %s", b.addr, err, troubleshootingURL)
+		return fmt.Sprintf("whatsapp-mcp could not reach its server at %s: %v. See %s#the-local-server", b.addr, err, troubleshootingURL)
 	}
 }
 
@@ -196,14 +216,17 @@ func (b *bridge) noteInitialize(resp *jsonrpc.Response) {
 }
 
 // authTransport adds the bearer token, read afresh for each request so that running `whatsapp-mcp setup`
-// takes effect without restarting the app, and the negotiated protocol version. A 401 becomes
-// errUnauthorized, so the bridge can say what to do about it.
+// takes effect without restarting the app, and the negotiated protocol version. The token goes only to
+// the server's own address. A 401 becomes errUnauthorized, so the bridge can say what to do about it.
 type authTransport struct {
 	b    *bridge
 	next http.RoundTripper
 }
 
 func (t *authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != t.b.addr {
+		return t.next.RoundTrip(r)
+	}
 	tok, err := localhttp.ReadToken(t.b.stateDir)
 	if err != nil {
 		return nil, &tokenError{err}
