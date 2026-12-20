@@ -69,6 +69,7 @@ func TestInstallServerAgentKickstartFailureSaysHowToRestart(t *testing.T) {
 
 	path, copied, err := installServer(f)
 	require.ErrorContains(t, err, fmt.Sprintf("launchctl kickstart -k gui/%d/%s", os.Getuid(), serverLabel))
+	require.ErrorIs(t, err, ErrNotRestarted, "setup tells a restart failure from a failed install")
 	require.True(t, copied, "the job is loaded, so the launcher is kept")
 	require.FileExists(t, path)
 	require.FileExists(t, serverPlistPath(f))
@@ -139,11 +140,14 @@ func TestInstallServerAgentRefusesSymlinkedPlist(t *testing.T) {
 
 func TestUninstallServerAgent(t *testing.T) {
 	f := newBackupFixture(t)
+	require.False(t, ServerAgentInstalled(f.home))
 	_, _, err := installServer(f)
 	require.NoError(t, err)
+	require.True(t, ServerAgentInstalled(f.home))
 	f.calls = nil
 
 	require.NoError(t, UninstallServerAgent(f.launchctl, f.home))
+	require.False(t, ServerAgentInstalled(f.home))
 	require.Equal(t, [][]string{{bootout, fmt.Sprintf("gui/%d/%s", os.Getuid(), serverLabel)}}, f.calls)
 	require.NoFileExists(t, serverPlistPath(f))
 	require.FileExists(t, filepath.Join(f.state, "whatsapp-mcp-server"), "the launcher keeps its grants for a later install")

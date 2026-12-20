@@ -17,6 +17,10 @@ var serverAgent = &agent{
 	template: launchd.ServerPlist, what: "server job",
 }
 
+// ErrNotRestarted is the error InstallServerAgent wraps when the job is installed and loaded but
+// could not be restarted. The server is then usable once restarted, and the launcher path is returned.
+var ErrNotRestarted = errors.New("the server job is installed but restarting it failed")
+
 // InstallServerAgent installs the job that keeps `whatsapp-mcp serve --http` running, and returns the
 // launcher's path. copied reports whether the launcher was copied in this call, in which case it
 // needs its permissions granted.
@@ -25,7 +29,8 @@ var serverAgent = &agent{
 // the backup launcher, which runs the server because of that name) and the job file rendered from
 // launchd.ServerPlist. Once the job is loaded it is restarted with `launchctl kickstart -k`, so that
 // rerunning setup after `brew upgrade` replaces a server still running the old whatsapp-mcp. If only
-// that restart fails, the job stays installed and the error says how to restart it.
+// that restart fails, the job stays installed and the error, which wraps ErrNotRestarted, says how to
+// restart it.
 func InstallServerAgent(
 	launchctl func(args ...string) error, launcherSrc, stateDir, home string,
 ) (launcherPath string, copied bool, err error) {
@@ -34,10 +39,17 @@ func InstallServerAgent(
 		return launcherPath, copied, err
 	}
 	if err := launchctl("kickstart", "-k", serverAgent.target()); err != nil {
-		return launcherPath, copied, fmt.Errorf("the server job is installed but restarting it failed: %w; restart it with "+
-			"`launchctl kickstart -k %s`", err, serverAgent.target())
+		return launcherPath, copied, fmt.Errorf("%w: %w; restart it with `launchctl kickstart -k %s`",
+			ErrNotRestarted, err, serverAgent.target())
 	}
 	return launcherPath, copied, nil
+}
+
+// ServerAgentInstalled reports whether the server job's file is in home's LaunchAgents, which is
+// where InstallServerAgent puts it and UninstallServerAgent removes it from.
+func ServerAgentInstalled(home string) bool {
+	_, err := os.Lstat(serverAgent.plistPath(home))
+	return err == nil
 }
 
 // UninstallServerAgent stops the server job and removes its job file. The launcher in the state

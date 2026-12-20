@@ -13,13 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 
 	pkgbackup "github.com/swade1987/whatsapp-mcp/pkg/backup"
 	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
+	"github.com/swade1987/whatsapp-mcp/pkg/macos"
 	pkgsetup "github.com/swade1987/whatsapp-mcp/pkg/setup"
 )
 
@@ -57,7 +57,8 @@ type Options struct {
 	BackupPhotos Photos
 	PhotosDir    string
 	// Stdio registers each client to run whatsapp-mcp itself, as before the local HTTP server was the
-	// default, and unloads the server job so two servers do not run.
+	// default, and unloads the server job so two servers do not run. With SkipClients no client
+	// changes, so the server job is left as it is.
 	Stdio bool
 	// StateDir is where the model, token, launchers and logs go. The command always passes the default,
 	// which is where serve and the backup job look; tests pass a temporary directory.
@@ -121,8 +122,10 @@ type report struct {
 	// stale lists the apps that ran whatsapp-mcp themselves before this run switched them to the
 	// local server, so the permissions they were given for it can be removed.
 	stale []string
-	// server is the server launcher's path, or "" with --stdio.
+	// server is the server launcher's path, or "" with --stdio or when the server could not be set up.
 	server string
+	// clientsLeft is set when the clients were left as they were because the server could not be set up.
+	clientsLeft bool
 	// permission says what macOS calls the drafting permission; see draftingPermission.
 	permission func() string
 }
@@ -157,26 +160,12 @@ func Run(ctx context.Context, env *Env, opts *Options) error {
 	if err := modelStep(ctx, env, opts, r); err != nil {
 		return r.stop(err)
 	}
-	if !opts.Stdio {
-		r.heading("Local server")
-		serverStep(env, opts, r)
-		if ctx.Err() != nil {
-			return r.stop(ctx.Err())
-		}
+	serverUsable := localServer(env, opts, r)
+	if ctx.Err() != nil {
+		return r.stop(ctx.Err())
 	}
-	r.heading("MCP clients")
-	if opts.Stdio {
-		// A server job from an earlier setup would otherwise keep running beside the clients' own servers.
-		if err := pkgsetup.UninstallServerAgent(env.Launchctl, env.Home); err != nil {
-			r.fail("Server job", err)
-		}
-	}
-	if opts.SkipClients {
-		r.linef("Skipped (--skip-clients).")
-	} else {
-		if err := clientsStep(ctx, env, opts, r); err != nil {
-			return r.stop(err)
-		}
+	if err := clientsSection(ctx, env, opts, r, serverUsable); err != nil {
+		return r.stop(err)
 	}
 	if ctx.Err() != nil {
 		return r.stop(ctx.Err())
@@ -198,6 +187,51 @@ func Run(ctx context.Context, env *Env, opts *Options) error {
 		return fmt.Errorf("%d %s failed; see above, fix the cause and run setup again", r.failed, noun)
 	}
 	return nil
+}
+
+// localServer runs the local server step, or with --stdio removes the server job, and reports whether
+// the server is usable, so clients may be switched to it.
+func localServer(env *Env, opts *Options, r *report) bool {
+	switch {
+	case opts.Stdio && opts.SkipClients:
+		return false // the clients keep whatever they use, so the server is left as it is; see clientsSection
+	case opts.Stdio:
+		// A server job from an earlier setup would otherwise keep running beside the clients' own servers.
+		if err := pkgsetup.UninstallServerAgent(env.Launchctl, env.Home); err != nil {
+			r.heading("Local server")
+			r.fail("Server job", err)
+		}
+		return false
+	case opts.SkipClients && !pkgsetup.ServerAgentInstalled(env.Home):
+		// A --stdio user running setup for the backup or the model must not get a server they never chose.
+		r.heading("Local server")
+		r.linef("Not installed, and left alone because of --skip-clients. Run setup without --skip-clients to install it " +
+			"and connect your clients to it.")
+		return false
+	}
+	r.heading("Local server")
+	return serverStep(env, opts, r)
+}
+
+// clientsSection registers the clients, unless --skip-clients was given or the server they would be
+// switched to could not be set up. It returns an error only when ctx was canceled.
+func clientsSection(ctx context.Context, env *Env, opts *Options, r *report, serverUsable bool) error {
+	r.heading("MCP clients")
+	switch {
+	case opts.SkipClients:
+		r.linef("Skipped (--skip-clients).")
+		if opts.Stdio && pkgsetup.ServerAgentInstalled(env.Home) {
+			r.linef("Left the local server as it is, because --skip-clients changed no client, and any client still " +
+				"connected to the server needs it. Run setup --stdio without --skip-clients to switch your clients and stop the server.")
+		}
+		return nil
+	case !opts.Stdio && !serverUsable:
+		r.clientsLeft = true
+		r.linef("Left each client as it was, because the local server could not be set up (see Local server above). Fix " +
+			"that and run setup again, or run setup with --stdio to have each client run whatsapp-mcp itself.")
+		return nil
+	}
+	return clientsStep(ctx, env, opts, r)
 }
 
 func validateClients(names []string) error {
@@ -270,48 +304,59 @@ func (r *report) staleLine() string {
 	if len(apps) > 1 {
 		who, verb = strings.Join(apps[:len(apps)-1], ", ")+" and "+apps[len(apps)-1], "need"
 	}
-	return fmt.Sprintf("%s%s no longer %s %s or %s for whatsapp-mcp, because the server launcher has them now: you can "+
-		"switch them off in System Settings > Privacy & Security, unless something else needs them.",
+	return fmt.Sprintf("%s%s no longer %s %s or %s for whatsapp-mcp once the server launcher has them: grant those first, "+
+		"then you can switch them off in System Settings > Privacy & Security, unless something else needs them.",
 		strings.ToUpper(who[:1]), who[1:], verb, fullDiskAccess, r.permission())
 }
 
 // swVers prints the macOS version.
-const swVers = "/usr/bin/sw_vers"
+const swVers = macos.SwVers
 
 // sapo is what macOS 27.3 and later call the permission drafting needs, which was Accessibility before.
-const sapo = "System & App Protection Override"
+const sapo = macos.SystemAppProtectionOverride
 
-// draftingPermission names the permission drafting needs for the macOS version sw_vers printed:
-// System & App Protection Override from 27.3, Accessibility before. If the version is unknown (err
-// is set, or it cannot be read), it names both.
+// draftingPermission names the permission drafting needs for the macOS version sw_vers printed; see
+// [macos.DraftingPermission].
 func draftingPermission(version string, err error) string {
-	both := sapo + " (called " + accessibility + " before macOS 27.3)"
-	if err != nil {
-		return both
-	}
-	parts := strings.SplitN(strings.TrimSpace(version), ".", 3)
-	major, errMajor := strconv.Atoi(parts[0])
-	minor := 0
-	var errMinor error
-	if len(parts) > 1 {
-		minor, errMinor = strconv.Atoi(parts[1])
-	}
-	switch {
-	case errMajor != nil || errMinor != nil:
-		return both
-	case major > 27 || major == 27 && minor >= 3:
-		return sapo
-	}
-	return accessibility
+	return macos.DraftingPermission(version, err)
 }
 
 // serverStep makes sure the token exists, so `whatsapp-mcp headers` works before the server first
-// starts, then installs and restarts the server job.
-func serverStep(env *Env, opts *Options, r *report) {
+// starts, then installs and restarts the server job. It reports whether the server is usable: the
+// token is there and the job is installed, even if only its restart failed. Clients are switched to
+// the server only then, so a failure here never leaves a working client pointed at nothing.
+func serverStep(env *Env, opts *Options, r *report) bool {
+	tokenOK := tokenStep(opts, r)
+	if env.Launcher == "" {
+		r.fail("Server", fmt.Errorf("the launcher whatsapp-mcp-backup, which the server job runs, was not found next to %s. "+
+			"Install whatsapp-mcp with Homebrew, or with make install from a clone, to get it, or run setup with --stdio "+
+			"to have each client run whatsapp-mcp itself", env.Bin))
+		return false
+	}
+	launcher, copied, err := pkgsetup.InstallServerAgent(env.Launchctl, env.Launcher, opts.StateDir, env.Home)
+	notRestarted := errors.Is(err, pkgsetup.ErrNotRestarted)
+	reportServer(r, launcher, filepath.Join(opts.StateDir, "server.log"), copied, err == nil, notRestarted)
+	if err != nil {
+		r.fail("Server", err)
+	}
+	if copied {
+		r.grants = append(r.grants, serverGrant(launcher, r.permission()),
+			"Restart the server so it runs with those permissions: launchctl kickstart -k "+pkgsetup.ServerAgentTarget())
+	}
+	if !tokenOK || err != nil && !notRestarted {
+		return false
+	}
+	r.server = launcher
+	return true
+}
+
+// tokenStep makes sure the token exists, and reports whether it does.
+func tokenStep(opts *Options, r *report) bool {
 	path := localhttp.TokenPath(opts.StateDir)
 	switch result, why, err := localhttp.SetUpToken(opts.StateDir); {
 	case err != nil:
 		r.fail("Token", err)
+		return false
 	case result == localhttp.TokenCreated:
 		r.linef("Created the token clients send to the server: %s", path)
 	case result == localhttp.TokenReplaced:
@@ -319,29 +364,25 @@ func serverStep(env *Env, opts *Options, r *report) {
 	default:
 		r.linef("Kept the existing token: %s", path)
 	}
-	r.server = localhttp.LauncherPath(opts.StateDir)
-	if env.Launcher == "" {
-		r.fail("Server", fmt.Errorf("the launcher whatsapp-mcp-backup, which the server job runs, was not found next to %s. "+
-			"Install whatsapp-mcp with Homebrew, or with make install from a clone, to get it, or run setup with --stdio "+
-			"to have each client run whatsapp-mcp itself", env.Bin))
-		return
-	}
-	launcher, copied, err := pkgsetup.InstallServerAgent(env.Launchctl, env.Launcher, opts.StateDir, env.Home)
-	logPath := filepath.Join(opts.StateDir, "server.log")
+	return true
+}
+
+// reportServer says what InstallServerAgent did with the launcher, and whether the server was
+// restarted: ok if it was, notRestarted if only the restart failed. Any other failure is reported by
+// the caller alone.
+func reportServer(r *report, launcher, logPath string, copied, ok, notRestarted bool) {
 	switch {
-	case copied:
+	case copied && ok:
 		r.linef("Installed the server launcher at %s and started the server at %s. It logs to %s.",
 			launcher, pkgsetup.ServerURL, logPath)
-	case err == nil:
+	case copied && notRestarted:
+		r.linef("Installed the server launcher at %s; it has not been restarted (see below). It logs to %s.", launcher, logPath)
+	case ok:
 		r.linef("Kept the existing server launcher at %s, so the permissions it holds still apply, and restarted the "+
 			"server at %s. It logs to %s.", launcher, pkgsetup.ServerURL, logPath)
-	}
-	if err != nil {
-		r.fail("Server", err)
-	}
-	if copied {
-		r.grants = append(r.grants, serverGrant(launcher, r.permission()),
-			"Restart the server so it runs with those permissions: launchctl kickstart -k "+pkgsetup.ServerAgentTarget())
+	case notRestarted:
+		r.linef("Kept the existing server launcher at %s, so the permissions it holds still apply; it has not been "+
+			"restarted (see below). It logs to %s.", launcher, logPath)
 	}
 }
 
@@ -411,8 +452,8 @@ func (r *report) registered(env *Env, id string, outcome pkgsetup.Outcome, stdio
 }
 
 const (
-	fullDiskAccess = "Full Disk Access"
-	accessibility  = "Accessibility"
+	fullDiskAccess = macos.FullDiskAccess
+	accessibility  = macos.Accessibility
 )
 
 // terminalGrant is the step granting this terminal what Claude Code needs and it lacks, or "".
@@ -665,7 +706,10 @@ func grant(who, item string, perms ...string) string {
 	return step + "."
 }
 
-const troubleshooting = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
+const (
+	troubleshooting = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md"
+	checkItWorksURL = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/installation.md#check-that-it-works"
+)
 
 func nextSteps(r *report) {
 	steps := r.steps()
@@ -677,9 +721,13 @@ func nextSteps(r *report) {
 		r.linef("Nothing new: setup made no changes that need a restart or a new permission.")
 	}
 	r.listSteps(steps)
-	if r.server != "" {
+	switch {
+	case r.clientsLeft:
+		return
+	case r.server != "":
 		r.linef("Setup cannot see what macOS has granted the server launcher. If your clients cannot read WhatsApp or place "+
 			"drafts, check that %s has %s and %s: %s", r.server, fullDiskAccess, r.permission(), troubleshooting)
+		r.linef("To check that the server is running and answering, see %s", checkItWorksURL)
 		return
 	}
 	r.linef("Setup cannot see what macOS has granted Claude or Cursor. If one of them cannot read WhatsApp or place "+

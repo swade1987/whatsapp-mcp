@@ -25,3 +25,4 @@ What to do next
   5. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
   6. Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again.
   Setup cannot see what macOS has granted the server launcher. If your clients cannot read WhatsApp or place drafts, check that <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server has Full Disk Access and System & App Protection Override: https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+  To check that the server is running and answering, see https://github.com/swade1987/whatsapp-mcp/blob/main/docs/installation.md#check-that-it-works

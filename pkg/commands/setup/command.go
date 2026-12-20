@@ -159,10 +159,11 @@ func init() {
 			&cli.StringSliceFlag{Name: "client", Usage: "set up only this client (claude-code, claude-desktop or cursor); " +
 				"repeat for more. By default every client found on this Mac is set up"},
 			&cli.BoolFlag{Name: "skip-model", Usage: "do not download the Whisper model (about 1.6 GB) used to transcribe voice notes"},
-			&cli.BoolFlag{Name: "skip-clients", Usage: "do not register with any MCP client"},
+			&cli.BoolFlag{Name: "skip-clients", Usage: "do not register with any MCP client; the local server is restarted " +
+				"if it is installed, and otherwise not installed"},
 			&cli.BoolFlag{Name: "skip-backup", Usage: "do not install the hourly backup job"},
 			&cli.BoolFlag{Name: "stdio", Usage: "have each client run whatsapp-mcp itself, as before the local server, " +
-				"instead of connecting to the local server; stops the local server if it is running"},
+				"instead of connecting to the local server; stops the local server if it is running, unless --skip-clients is given"},
 			&cli.BoolFlag{Name: "no-backup-transcription", Usage: "backups, including the hourly job, do not transcribe voice notes; " +
 				"the MCP server still does"},
 			&cli.BoolFlag{Name: "backup-transcription", Usage: "let backups transcribe voice notes again after --no-backup-transcription"},

@@ -22,5 +22,6 @@ What to do next
   2. Restart the server so it runs with those permissions: launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server
   3. Start a new Claude Code session: sessions already running do not see the change.
   4. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
-  Your terminal app and Claude no longer need Full Disk Access or Accessibility for whatsapp-mcp, because the server launcher has them now: you can switch them off in System Settings > Privacy & Security, unless something else needs them.
+  Your terminal app and Claude no longer need Full Disk Access or Accessibility for whatsapp-mcp once the server launcher has them: grant those first, then you can switch them off in System Settings > Privacy & Security, unless something else needs them.
   Setup cannot see what macOS has granted the server launcher. If your clients cannot read WhatsApp or place drafts, check that <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server has Full Disk Access and Accessibility: https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md
+  To check that the server is running and answering, see https://github.com/swade1987/whatsapp-mcp/blob/main/docs/installation.md#check-that-it-works
