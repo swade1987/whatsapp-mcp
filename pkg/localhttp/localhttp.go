@@ -70,10 +70,11 @@ func CheckLoopback(flag, addr string) error {
 }
 
 // LoadOrCreateToken returns the bearer token in stateDir, creating it (mode 0600) if it does not exist.
-// stateDir is created with mode 0700 if missing. An existing token file that is a symlink, is not a
-// regular file, is owned by another user, can be read by other users, or does not hold a token is
-// refused rather than repaired,
-// because any of those means something other than whatsapp-mcp wrote it.
+// stateDir is created with mode 0700 if missing. An existing token file is refused, never repaired
+// here, if it is a symlink, is not a regular file, is owned by another user, can be read by other
+// users, or does not hold a token. The first three mean something other than whatsapp-mcp may have
+// put it there, so the user must remove it; the last two are the user's own file, which SetUpToken
+// (run by `whatsapp-mcp setup`) replaces.
 func LoadOrCreateToken(stateDir string) (string, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return "", fmt.Errorf("create %s: %w", stateDir, err)
