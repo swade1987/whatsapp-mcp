@@ -51,3 +51,6 @@ func UninstallServerAgent(launchctl func(args ...string) error, home string) err
 	}
 	return nil
 }
+
+// ServerAgentTarget is the server job's launchd service target, as `launchctl kickstart -k` takes it.
+func ServerAgentTarget() string { return serverAgent.target() }

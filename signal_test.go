@@ -76,8 +76,10 @@ func start(t *testing.T, cmd *exec.Cmd) <-chan struct{} {
 	return done
 }
 
-// A second Ctrl-C during `claude mcp add` must not stop setup until the add has finished, or the
-// user's Claude Code entry is lost: it was removed a moment before.
+// A second Ctrl-C during `claude mcp add-json` must not stop setup until the add has finished, or the
+// user's Claude Code entry is lost: it was removed a moment before. The binary is built alone in a
+// temporary directory, so setup finds no launcher to install the server job from and never runs the
+// real launchctl. Do not add --stdio here: it unloads the server job through /bin/launchctl.
 func TestSetupFinishesTheCommandOnASecondInterrupt(t *testing.T) {
 	bin := buildBinary(t)
 	log := filepath.Join(t.TempDir(), "claude.log")
@@ -85,7 +87,7 @@ func TestSetupFinishesTheCommandOnASecondInterrupt(t *testing.T) {
 case "$1 $2" in
 "mcp get") printf 'whatsapp:\n  Scope: User config (available in all your projects)\n  Command: /old/whatsapp-mcp\n  Args: serve\n' ;;
 "mcp remove") echo removed >> "$STUB_LOG" ;;
-"mcp add") echo adding >> "$STUB_LOG"; sleep 2; echo added >> "$STUB_LOG" ;;
+"mcp add-json") echo adding >> "$STUB_LOG"; sleep 2; echo added >> "$STUB_LOG" ;;
 esac`})
 	// Let the stub finish before its temp dir is removed.
 	t.Cleanup(func() { waitFor(t, log, "added") })

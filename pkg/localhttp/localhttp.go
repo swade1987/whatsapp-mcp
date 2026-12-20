@@ -126,6 +126,56 @@ func writeTokenOnce(path, tok string) error {
 	return nil
 }
 
+// badTokenError is a token file that is a regular file owned by this user but fails the remaining
+// checks: it can be read by other users, or does not hold a token. Only this user could have written
+// it, so SetUpToken may replace it.
+type badTokenError struct{ path, reason string }
+
+func (e *badTokenError) Error() string {
+	return fmt.Sprintf("%s %s; run `whatsapp-mcp setup` to replace it with a new token", e.path, e.reason)
+}
+
+// TokenSetup says what SetUpToken did.
+type TokenSetup int
+
+const (
+	// TokenKept means the existing token was valid and is still in use.
+	TokenKept TokenSetup = iota
+	// TokenCreated means there was no token, and one was made.
+	TokenCreated
+	// TokenReplaced means the token file was unusable and was replaced with a new token.
+	TokenReplaced
+)
+
+// SetUpToken makes sure stateDir holds a usable token, for `whatsapp-mcp setup`. It works as
+// LoadOrCreateToken does, except that a token file that is a regular file owned by this user, but can
+// be read by other users or does not hold a token, is removed and replaced with a new token; why is
+// then the reason it was replaced. A token others could read is never kept, since it may have been
+// seen. A symlink, anything that is not a regular file, or a file owned by another user is still
+// refused and left in place, because it may not be whatsapp-mcp's to remove.
+func SetUpToken(stateDir string) (result TokenSetup, why string, err error) {
+	path := TokenPath(stateDir)
+	_, statErr := os.Lstat(path)
+	_, err = LoadOrCreateToken(stateDir)
+	switch {
+	case err == nil && errors.Is(statErr, fs.ErrNotExist):
+		return TokenCreated, "", nil
+	case err == nil:
+		return TokenKept, "", nil
+	}
+	var bad *badTokenError
+	if !errors.As(err, &bad) {
+		return TokenKept, "", err
+	}
+	if err := os.Remove(path); err != nil {
+		return TokenKept, "", fmt.Errorf("remove %s: %w", path, err)
+	}
+	if _, err := LoadOrCreateToken(stateDir); err != nil {
+		return TokenKept, "", err
+	}
+	return TokenReplaced, bad.reason, nil
+}
+
 // ReadToken returns the bearer token in stateDir without creating one. A missing file wraps fs.ErrNotExist.
 func ReadToken(stateDir string) (string, error) { return readToken(TokenPath(stateDir)) }
 
@@ -135,7 +185,7 @@ func readToken(path string) (string, error) {
 	// reads the one open file, so the file checked is the file read.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return "", fmt.Errorf("%s is not a regular file; remove it and run whatsapp-mcp again to make a new token", path)
+		return "", fmt.Errorf("%s is not a regular file; remove it, then run `whatsapp-mcp setup` to make a new token", path)
 	}
 	if err != nil {
 		return "", err
@@ -146,14 +196,13 @@ func readToken(path string) (string, error) {
 		return "", fmt.Errorf("read %s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file; remove it and run whatsapp-mcp again to make a new token", path)
+		return "", fmt.Errorf("%s is not a regular file; remove it, then run `whatsapp-mcp setup` to make a new token", path)
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != getuid() {
-		return "", fmt.Errorf("%s is not owned by you; remove it and run whatsapp-mcp again to make a new token", path)
+		return "", fmt.Errorf("%s is not owned by you; remove it, then run `whatsapp-mcp setup` to make a new token", path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s can be read by other users (mode %v); remove it and run whatsapp-mcp again to make a new token",
-			path, info.Mode().Perm())
+		return "", &badTokenError{path, fmt.Sprintf("can be read by other users (mode %v)", info.Mode().Perm())}
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 1024))
 	if err != nil {
@@ -161,7 +210,7 @@ func readToken(path string) (string, error) {
 	}
 	tok := strings.TrimSpace(string(b))
 	if _, err := hex.DecodeString(tok); err != nil || len(tok) != 2*tokenBytes {
-		return "", fmt.Errorf("%s does not hold a whatsapp-mcp token; remove it and run whatsapp-mcp again to make a new one", path)
+		return "", &badTokenError{path, "does not hold a whatsapp-mcp token"}
 	}
 	return tok, nil
 }

@@ -128,3 +128,94 @@ func TestDefaultStateDir(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(home, "Library", "Application Support", "whatsapp-mcp"), DefaultStateDir())
 }
+
+func TestTokenErrorsPointAtSetup(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(TokenPath(dir), []byte("not a token"), 0o600))
+	_, err := ReadToken(dir)
+	require.ErrorContains(t, err, "whatsapp-mcp setup")
+	require.NotContains(t, err.Error(), "run whatsapp-mcp again", "headers and connect cannot make a token; setup can")
+}
+
+func TestSetUpTokenCreatesAndKeeps(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	got, why, err := SetUpToken(dir)
+	require.NoError(t, err)
+	require.Equal(t, TokenCreated, got)
+	require.Empty(t, why)
+	tok, err := ReadToken(dir)
+	require.NoError(t, err)
+
+	got, _, err = SetUpToken(dir)
+	require.NoError(t, err)
+	require.Equal(t, TokenKept, got)
+	again, err := ReadToken(dir)
+	require.NoError(t, err)
+	require.Equal(t, tok, again)
+}
+
+// TestSetUpTokenReplacesItsOwnBadFile covers the files only this user's own processes could have
+// written wrongly: setup, which the error messages send the user to, replaces them.
+func TestSetUpTokenReplacesItsOwnBadFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		mode os.FileMode
+		why  string
+	}{
+		"readable by others": {testToken + "\n", 0o644, "other users"},
+		"not a token":        {"not a token", 0o600, "does not hold"},
+		"empty":              {"", 0o600, "does not hold"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(TokenPath(dir), []byte(tc.body), 0o600))
+			require.NoError(t, os.Chmod(TokenPath(dir), tc.mode))
+
+			got, why, err := SetUpToken(dir)
+			require.NoError(t, err)
+			require.Equal(t, TokenReplaced, got)
+			require.Contains(t, why, tc.why)
+			tok, err := ReadToken(dir)
+			require.NoError(t, err)
+			require.NotEqual(t, testToken, tok, "a token others could read is never reused")
+			info, err := os.Stat(TokenPath(dir))
+			require.NoError(t, err)
+			require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		})
+	}
+}
+
+// TestSetUpTokenRefusesWhatItDidNotWrite: a symlink, a directory or another user's file may not be
+// whatsapp-mcp's to remove, so setup reports it and leaves it in place.
+func TestSetUpTokenRefusesWhatItDidNotWrite(t *testing.T) {
+	t.Run("symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(t.TempDir(), "elsewhere")
+		require.NoError(t, os.WriteFile(target, []byte("keep me"), 0o600))
+		require.NoError(t, os.Symlink(target, TokenPath(dir)))
+		_, _, err := SetUpToken(dir)
+		require.ErrorContains(t, err, "not a regular file")
+		b, err := os.ReadFile(target)
+		require.NoError(t, err)
+		require.Equal(t, "keep me", string(b))
+		_, err = os.Lstat(TokenPath(dir))
+		require.NoError(t, err, "the link is left in place")
+	})
+	t.Run("directory", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(TokenPath(dir), 0o700))
+		_, _, err := SetUpToken(dir)
+		require.ErrorContains(t, err, "not a regular file")
+		require.DirExists(t, TokenPath(dir))
+	})
+	t.Run("another user's", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(TokenPath(dir), []byte("x"), 0o600))
+		own := getuid
+		t.Cleanup(func() { getuid = own })
+		getuid = func() int { return own() + 1 }
+		_, _, err := SetUpToken(dir)
+		require.ErrorContains(t, err, "not owned by you")
+		require.FileExists(t, TokenPath(dir))
+	})
+}
