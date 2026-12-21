@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -55,14 +56,17 @@ const chatSelect = `SELECT Z_PK, COALESCE(ZPARTNERNAME, ''), COALESCE(ZCONTACTJI
 	(SELECT m.ZMESSAGETYPE FROM ZWAMESSAGE m WHERE m.Z_PK = ZWACHATSESSION.ZLASTMESSAGE)
 	FROM ZWACHATSESSION`
 
-// chatOrder is newest real last message first. It uses the time of the message ZLASTMESSAGE points
-// at, not ZLASTMESSAGEDATE, which WhatsApp sets far in the future for a pinned chat so that it sorts
-// first in its own list. A chat with no such message comes after every chat that has one, then
-// higher Z_PK first, so equal times keep a stable order.
-const chatOrder = `ORDER BY
-	(SELECT m.ZMESSAGEDATE FROM ZWAMESSAGE m WHERE m.Z_PK = ZWACHATSESSION.ZLASTMESSAGE) IS NULL,
-	(SELECT m.ZMESSAGEDATE FROM ZWAMESSAGE m WHERE m.Z_PK = ZWACHATSESSION.ZLASTMESSAGE) DESC,
-	Z_PK DESC`
+// chatSortTime is the time scanChat reports as a chat's LastTime: the time of the message ZLASTMESSAGE
+// points at, else ZLASTMESSAGEDATE unless that is a pinned chat's far-future date, else NULL.
+var chatSortTime = fmt.Sprintf(`COALESCE(
+	(SELECT m.ZMESSAGEDATE FROM ZWAMESSAGE m WHERE m.Z_PK = ZWACHATSESSION.ZLASTMESSAGE),
+	CASE WHEN ZLASTMESSAGEDATE <= %d THEN ZLASTMESSAGEDATE END)`, int64(pinnedAfter))
+
+// chatOrder is newest first by chatSortTime, so the list is in the order of the times it shows. It does
+// not use ZLASTMESSAGEDATE alone, which WhatsApp sets far in the future for a pinned chat so that it
+// sorts first in its own list. A chat with no time comes after every chat that has one, then higher
+// Z_PK first, so equal times keep a stable order.
+var chatOrder = "ORDER BY " + chatSortTime + " IS NULL, " + chatSortTime + " DESC, Z_PK DESC"
 
 // listedOnly keeps the sessions WhatsApp's own chat list shows. Status sessions (ZSESSIONTYPE 3,
 // one per contact who posts status updates, JID <id>@status or <id>@lid.status) and broadcasts

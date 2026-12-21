@@ -62,7 +62,7 @@ func TestListChatsNewestFirstAndArchivedFilter(t *testing.T) {
 	for _, c := range chats {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"Blob", "Dave", "Pinned", "Team", nameAlice, "Carol", nameBob}, names)
+	require.Equal(t, []string{"Blob", nameBob, "Carol", "Dave", "Pinned", "Team", nameAlice}, names)
 	require.Equal(t, TypeDirect, chatByName(t, chats, nameAlice).Type)
 	require.Equal(t, TypeGroup, chatByName(t, chats, "Team").Type)
 	require.Equal(t, 2, chatByName(t, chats, nameAlice).Unread)
@@ -273,8 +273,8 @@ func chatByName(t *testing.T, chats []Chat, name string) Chat {
 
 // TestPinnedChatsAreOrderedByTheirRealLastMessage: WhatsApp stores a pinned chat's ZLASTMESSAGEDATE
 // far in the future, but the fixture's pinned chat last had a message older than Blob's and Dave's,
-// so a small limit must return those two and not the pinned chat. Chats with no last message
-// (Carol, Bob) come after chats that have one, higher Z_PK first.
+// so a small limit must return those two and not the pinned chat. Bob and Carol have no last message
+// row but a ZLASTMESSAGEDATE, which is the time they show, so they sort by it.
 func TestPinnedChatsAreOrderedByTheirRealLastMessage(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
@@ -283,12 +283,20 @@ func TestPinnedChatsAreOrderedByTheirRealLastMessage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, two, 2)
 	require.Equal(t, "Blob", two[0].Name)
-	require.Equal(t, "Dave", two[1].Name)
+	require.Equal(t, nameBob, two[1].Name)
 
-	three, err := s.ListChats(ctx, ChatFilter{Limit: 3})
+	five, err := s.ListChats(ctx, ChatFilter{Limit: 5})
 	require.NoError(t, err)
-	require.Equal(t, "Pinned", three[2].Name)
-	require.True(t, three[2].Pinned)
+	require.Equal(t, "Pinned", five[4].Name)
+	require.True(t, five[4].Pinned)
+
+	// The times a client sees must never be out of order.
+	all, err := s.ListChats(ctx, ChatFilter{})
+	require.NoError(t, err)
+	for i := 1; i < len(all); i++ {
+		require.False(t, all[i].LastTime.After(all[i-1].LastTime), "%s (%v) is listed after %s (%v)",
+			all[i].Name, all[i].LastTime, all[i-1].Name, all[i-1].LastTime)
+	}
 
 	// FindChats follows the same order. "e" matches several chat names, including these four.
 	found, err := s.FindChats(ctx, "e")
