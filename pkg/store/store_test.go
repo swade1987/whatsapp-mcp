@@ -62,10 +62,10 @@ func TestListChatsNewestFirstAndArchivedFilter(t *testing.T) {
 	for _, c := range chats {
 		names = append(names, c.Name)
 	}
-	require.Equal(t, []string{"Pinned", nameAlice, "Team", "Blob", nameBob, "Carol", "Dave"}, names)
-	require.Equal(t, TypeDirect, chats[1].Type)
-	require.Equal(t, TypeGroup, chats[2].Type)
-	require.Equal(t, 2, chats[1].Unread)
+	require.Equal(t, []string{"Blob", "Dave", "Pinned", "Team", nameAlice, "Carol", nameBob}, names)
+	require.Equal(t, TypeDirect, chatByName(t, chats, nameAlice).Type)
+	require.Equal(t, TypeGroup, chatByName(t, chats, "Team").Type)
+	require.Equal(t, 2, chatByName(t, chats, nameAlice).Unread)
 
 	all, err := s.ListChats(ctx, ChatFilter{IncludeArchived: true})
 	require.NoError(t, err)
@@ -271,15 +271,55 @@ func chatByName(t *testing.T, chats []Chat, name string) Chat {
 	return Chat{}
 }
 
-func TestPinnedChatsComeFirstWithTheirRealLastMessage(t *testing.T) {
+// TestPinnedChatsAreOrderedByTheirRealLastMessage: WhatsApp stores a pinned chat's ZLASTMESSAGEDATE
+// far in the future, but the fixture's pinned chat last had a message older than Blob's and Dave's,
+// so a small limit must return those two and not the pinned chat. Chats with no last message
+// (Carol, Bob) come after chats that have one, higher Z_PK first.
+func TestPinnedChatsAreOrderedByTheirRealLastMessage(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	two, err := s.ListChats(ctx, ChatFilter{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, two, 2)
+	require.Equal(t, "Blob", two[0].Name)
+	require.Equal(t, "Dave", two[1].Name)
+
+	three, err := s.ListChats(ctx, ChatFilter{Limit: 3})
+	require.NoError(t, err)
+	require.Equal(t, "Pinned", three[2].Name)
+	require.True(t, three[2].Pinned)
+
+	// FindChats follows the same order. "e" matches several chat names, including these four.
+	found, err := s.FindChats(ctx, "e")
+	require.NoError(t, err)
+	var names []string
+	for _, c := range found {
+		names = append(names, c.Name)
+	}
+	require.GreaterOrEqual(t, indexOf(names, "Pinned"), 0, "FindChats should match the pinned chat")
+	require.Less(t, indexOf(names, "Blob"), indexOf(names, "Pinned"))
+	require.Less(t, indexOf(names, "Dave"), indexOf(names, "Pinned"))
+	require.Less(t, indexOf(names, "Pinned"), indexOf(names, "Team"))
+}
+
+func indexOf(names []string, name string) int {
+	for i, n := range names {
+		if n == name {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestPinnedChatsKeepTheirRealLastMessage(t *testing.T) {
 	chats, err := open(t).ListChats(context.Background(), ChatFilter{})
 	require.NoError(t, err)
 
-	pinned := chats[0]
-	require.Equal(t, "Pinned", pinned.Name)
+	pinned := chatByName(t, chats, "Pinned")
 	require.True(t, pinned.Pinned)
 	require.Equal(t, "pinned real", pinned.LastMessage)
-	require.Equal(t, time.Unix(750000000+appleEpochOffset, 0).UTC(), pinned.LastTime)
+	require.Equal(t, time.Unix(300000000+appleEpochOffset, 0).UTC(), pinned.LastTime)
 
 	require.False(t, chatByName(t, chats, nameAlice).Pinned)
 }
