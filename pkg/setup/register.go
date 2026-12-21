@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
@@ -59,7 +60,8 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 // bin, as `claude mcp add -s user whatsapp -- <bin> serve`. With HTTP it is added with
 // `claude mcp add-json --scope user whatsapp '{"type":"http","url":ServerURL,"headersHelper":"'<bin>' headers"}'`.
 // lookPath finds a command on PATH; home is the directory `claude mcp get` runs from, because which
-// local-scope entry it reports depends on it.
+// local-scope entry it reports depends on it. config is Claude Code's user config file (see
+// ClaudeCodeConfig), which is only ever read.
 //
 // An existing entry is handled by its scope and contents, as `claude mcp get whatsapp` reports them.
 // With Stdio:
@@ -73,8 +75,12 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 //     contains a space (such as a path under Application Support) cannot be rebuilt exactly.
 //
 // With HTTP:
-//   - An entry whose URL is ServerURL, in any scope: unchanged. get does not print the headersHelper,
-//     so it is not compared.
+//   - An entry whose URL is ServerURL, in local or project scope: unchanged.
+//   - An entry whose URL is ServerURL, in user scope: get does not print the headersHelper, so it is read
+//     from config. If it runs another binary's headers subcommand, the entry is removed and added again
+//     for bin, and the outcome is Updated; if the entry also has settings setup does not write, it is
+//     left alone, and the error says how to replace it. Otherwise (the helper runs bin, or config is
+//     missing, unreadable or not JSON, or has no headersHelper setup can read for the entry): unchanged.
 //   - In user scope, running any binary with exactly `serve`, or with no arguments, and no environment
 //     variables: removed and added as an HTTP entry, and the outcome is Switched.
 //   - In user scope, anything else (a stdio entry with more arguments or environment variables, which
@@ -85,7 +91,7 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 // touched. If that entry is stale, the error names its scope and the command to remove it.
 //
 // If the claude CLI is missing, nothing is run and the error names it. Errors include claude's stderr.
-func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home, bin string, transport Transport) (Outcome, error) {
+func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home, config, bin string, transport Transport) (Outcome, error) {
 	claude, err := lookPath("claude")
 	if err != nil {
 		return Unchanged, fmt.Errorf("the claude command was not found on PATH, so Claude Code cannot be registered; "+
@@ -107,6 +113,9 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	}
 
 	e := parseMCPGet(out)
+	if transport == HTTP && e.scope == userScope && e.url == ServerURL {
+		e.helper, e.extra = readUserHelper(config)
+	}
 	outcome, err := claudeCodeChange(&e, bin, transport)
 	if err != nil || outcome == Unchanged {
 		return outcome, err
@@ -125,7 +134,7 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 // or an error saying why it was left alone), or remove it and add the new one (Updated or Switched).
 func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, error) {
 	if transport == HTTP {
-		return claudeCodeHTTPChange(e)
+		return claudeCodeHTTPChange(e, bin)
 	}
 	runsServe := e.args == serveArg || strings.HasPrefix(e.args, serveArg+" ")
 	switch {
@@ -148,10 +157,20 @@ func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, er
 }
 
 // claudeCodeHTTPChange is claudeCodeChange for HTTP.
-func claudeCodeHTTPChange(e *mcpEntry) (Outcome, error) {
+func claudeCodeHTTPChange(e *mcpEntry, bin string) (Outcome, error) {
 	switch {
 	case e.url == ServerURL:
-		return Unchanged, nil
+		old, ok := helperBinary(e.helper)
+		if !ok || old == bin {
+			return Unchanged, nil
+		}
+		if len(e.extra) > 0 {
+			return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code gets its token from %q, not %q, "+
+				"but it also sets %s, which adding it again would lose, so setup left it alone. To update it, run "+
+				"`claude mcp remove whatsapp -s user`, run setup again, and add those settings back",
+				old, bin, strings.Join(e.extra, ", "))
+		}
+		return Updated, nil
 	case e.scope != userScope:
 		return Unchanged, otherScopeError(e)
 	case e.url == "" && (e.args == "" || e.args == serveArg) && len(e.env) == 0:
@@ -218,10 +237,68 @@ func commandError(what string, stderr []byte, err error) error {
 	return fmt.Errorf("%s: %w", what, err)
 }
 
-// mcpEntry is what `claude mcp get` reports about a server.
+// mcpEntry is what `claude mcp get` reports about a server, with the headersHelper and the keys other
+// than type, url and headersHelper (extra) that Claude Code's config holds for a user-scope HTTP entry.
 type mcpEntry struct {
-	scope, command, args, url string
-	env                       []string
+	scope, command, args, url, helper string
+	env, extra                        []string
+}
+
+// ClaudeCodeConfig is the file Claude Code keeps user-scope MCP servers in: .claude.json in configDir
+// (the CLAUDE_CONFIG_DIR environment variable) if that is set, otherwise in home. setup runs claude from
+// home, so a relative configDir is taken as relative to home, as claude takes it.
+func ClaudeCodeConfig(home, configDir string) string {
+	switch {
+	case configDir == "":
+		return filepath.Join(home, ".claude.json")
+	case filepath.IsAbs(configDir):
+		return filepath.Join(configDir, ".claude.json")
+	}
+	return filepath.Join(home, configDir, ".claude.json")
+}
+
+// readUserHelper reads the headersHelper of the whatsapp entry in the top-level mcpServers of config
+// (user scope), if that entry points at ServerURL, and the entry's other keys besides type, url and
+// headersHelper. It returns "" if config cannot be read as such, so the caller behaves as if it did not
+// know the helper.
+func readUserHelper(config string) (helper string, extra []string) {
+	data, err := os.ReadFile(config)
+	if err != nil {
+		return "", nil
+	}
+	var root struct {
+		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if json.Unmarshal(data, &root) != nil {
+		return "", nil
+	}
+	entry := root.MCPServers[serverName]
+	var url string
+	if json.Unmarshal(entry["url"], &url) != nil || url != ServerURL || json.Unmarshal(entry["headersHelper"], &helper) != nil {
+		return "", nil
+	}
+	for k := range entry {
+		if k != "type" && k != "url" && k != "headersHelper" {
+			extra = append(extra, k)
+		}
+	}
+	slices.Sort(extra)
+	return helper, extra
+}
+
+// helperBinary is the binary helper runs as `<binary> headers`, either single-quoted as addJSONArgs
+// writes it or as an absolute path with nothing a shell would treat specially. ok is false for any
+// other helper, which setup cannot read.
+func helperBinary(helper string) (bin string, ok bool) {
+	cmd, ok := strings.CutSuffix(helper, " headers")
+	if !ok || cmd == "" {
+		return "", false
+	}
+	if len(cmd) >= 2 && cmd[0] == '\'' && cmd[len(cmd)-1] == '\'' {
+		bin = strings.ReplaceAll(cmd[1:len(cmd)-1], `'\''`, "'")
+		return bin, bin != "" && shellQuote(bin) == cmd
+	}
+	return cmd, filepath.IsAbs(cmd) && !strings.ContainsAny(cmd, " \t\n'\"\\$`;&|<>(){}[]*?#~!")
 }
 
 // describe says what the entry runs or points at, for messages.

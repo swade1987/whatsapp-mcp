@@ -215,11 +215,13 @@ The full message, in `server.log`, ends with: ``Put whatsapp-mcp back at that pa
 
 ### Claude Code cannot connect after whatsapp-mcp moved
 
-Setup says `Claude Code: unchanged`, but `/mcp` in Claude Code shows `whatsapp` failing to connect, and the server itself is running.
+`/mcp` in Claude Code shows `whatsapp` failing to connect, and the server itself is running.
 
-**What it means:** Claude Code's entry runs `whatsapp-mcp headers` from the path whatsapp-mcp had when setup added it. `claude mcp get` does not show that command, so setup cannot see that the path is out of date, and leaves the entry alone because its URL is right.
+**What it means:** Claude Code's entry runs `whatsapp-mcp headers` from the path whatsapp-mcp had when setup added it, and nothing is there any more.
 
-**Fix:** remove the entry and let setup add it again with the current path:
+**Fix:** run `whatsapp-mcp setup` from the install you use now, then start a new Claude Code session. Setup reads the old path from Claude Code's configuration file and, when it differs, adds the entry again and reports `Claude Code: updated` ([how setup checks it](configuration.md#claude-code)).
+
+If setup still says `Claude Code: unchanged`, it could not read the path: for example, the file is not where setup looks, or the `headersHelper` was written by hand in another form. Remove the entry and let setup add it again with the current path:
 
 ```console
 claude mcp remove whatsapp -s user
@@ -244,6 +246,7 @@ A client that ran whatsapp-mcp itself keeps doing so, so nothing that worked sto
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the launcher and job file were removed so nothing is half-installed, run setup again`` | launchd would not load the job. Run setup again; if it fails the same way, the text after `failed twice:` says why. |
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the job is installed and will start at your next login, or load it now with `launchctl bootstrap gui/<uid> '<plist>'` `` | Run the command in the message, or log out and in. Your existing launcher was kept, with its permissions. |
 | ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | The line above it says the launcher was installed or kept and `it has not been restarted (see below)`. The job is installed, so setup still sets up your clients. Run that command. The permission steps are still listed. |
+| `Claude Code: failed: the whatsapp server registered with Claude Code gets its token from "<old path>", not "<path>", but it also sets <settings>, which adding it again would lose, so setup left it alone. ...` | whatsapp-mcp moved, and your Claude Code entry has settings setup does not write. Note them from the `whatsapp` entry under `mcpServers` in `~/.claude.json`, run `claude mcp remove whatsapp -s user` and setup again, then add them back with `claude mcp add-json`. |
 | `Claude Code: failed: the whatsapp server registered with Claude Code ... so setup left it alone. ...` | Your Claude Code entry has arguments or environment variables that switching would lose. Run `claude mcp remove whatsapp -s user` and setup again to use the local server, or run setup with `--stdio` to keep it. |
 
 Voice notes

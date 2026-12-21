@@ -1,7 +1,10 @@
 package setup
 
 import (
+	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +27,7 @@ func httpGetOutput(scope, url string) string {
 func TestRegisterClaudeCodeHTTPAddsWhenAbsent(t *testing.T) {
 	r := &recorder{replies: map[string]reply{getLine: {stderr: notFound, err: errors.New("exit status 1")}}}
 
-	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 	require.NoError(t, err)
 	require.Equal(t, Added, got)
 	require.Equal(t, []string{getLine, addJSONLine}, r.calls)
@@ -34,7 +37,7 @@ func TestRegisterClaudeCodeHTTPQuotesTheHelper(t *testing.T) {
 	const bin = "/Users/some one/it's/whatsapp-mcp"
 	r := &recorder{replies: map[string]reply{getLine: {stderr: notFound, err: errors.New("exit status 1")}}}
 
-	_, err := RegisterClaudeCode(r.run, foundClaude, testHome, bin, HTTP)
+	_, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, bin, HTTP)
 	require.NoError(t, err)
 	require.Equal(t, testClaude+` mcp add-json --scope user whatsapp {"type":"http","url":"`+testURL+
 		`","headersHelper":"'/Users/some one/it'\\''s/whatsapp-mcp' headers"}`, r.calls[1],
@@ -46,7 +49,7 @@ func TestRegisterClaudeCodeHTTPUnchangedWhenRegistered(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			r := registered(httpGetOutput(scope, testURL))
 
-			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 			require.NoError(t, err)
 			require.Equal(t, Unchanged, got)
 			require.Equal(t, []string{getLine}, r.calls)
@@ -61,7 +64,7 @@ func TestRegisterClaudeCodeHTTPSwitchesStdioEntry(t *testing.T) {
 			t.Run(command+" "+args, func(t *testing.T) {
 				r := registered(getOutput("user", command, args))
 
-				got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+				got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 				require.NoError(t, err)
 				require.Equal(t, Switched, got)
 				require.Equal(t, []string{getLine, removeLine, addJSONLine}, r.calls)
@@ -81,7 +84,7 @@ func TestRegisterClaudeCodeHTTPKeepsStdioEntryItWouldChange(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := registered(out)
 
-			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 			require.Equal(t, Unchanged, got)
 			require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
 			require.ErrorContains(t, err, "--stdio")
@@ -93,7 +96,7 @@ func TestRegisterClaudeCodeHTTPKeepsStdioEntryItWouldChange(t *testing.T) {
 func TestRegisterClaudeCodeHTTPKeepsAnotherServer(t *testing.T) {
 	r := registered(httpGetOutput("user", "https://example.invalid/mcp"))
 
-	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 	require.Equal(t, Unchanged, got)
 	require.ErrorContains(t, err, "https://example.invalid/mcp")
 	require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
@@ -103,7 +106,7 @@ func TestRegisterClaudeCodeHTTPKeepsAnotherServer(t *testing.T) {
 func TestRegisterClaudeCodeHTTPLeavesOtherScopes(t *testing.T) {
 	r := registered(getOutput("project", testBin, "serve"))
 
-	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 	require.Equal(t, Unchanged, got)
 	require.ErrorContains(t, err, "claude mcp remove whatsapp -s project")
 	require.Equal(t, []string{getLine}, r.calls)
@@ -113,7 +116,7 @@ func TestRegisterClaudeCodeHTTPAddFailsAfterRemove(t *testing.T) {
 	r := registered(getOutput("user", testBin, "serve"))
 	r.replies[addJSONLine] = reply{stderr: "disk full", err: errors.New("exit status 2")}
 
-	_, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, HTTP)
+	_, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, HTTP)
 	require.ErrorContains(t, err, "removed")
 	require.ErrorContains(t, err, "disk full")
 }
@@ -122,7 +125,7 @@ func TestRegisterClaudeCodeHTTPAddFailsAfterRemove(t *testing.T) {
 func TestRegisterClaudeCodeStdioReplacesHTTPEntry(t *testing.T) {
 	r := registered(httpGetOutput("user", testURL))
 
-	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testBin, Stdio)
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, Stdio)
 	require.NoError(t, err)
 	require.Equal(t, Updated, got)
 	require.Equal(t, []string{getLine, removeLine, addLine}, r.calls)
@@ -178,4 +181,122 @@ func TestRegisterJSONClientStdioReplacesConnect(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Updated, got)
 	require.JSONEq(t, `{"mcpServers": {"whatsapp": {"command": "`+testBin+`", "args": ["serve"]}}}`, readFile(t, path))
+}
+
+// claudeConfig writes a Claude Code user config file whose top-level mcpServers holds entry as the
+// whatsapp server, and returns its path.
+func claudeConfig(t *testing.T, entry string) string {
+	t.Helper()
+	return writeConfig(t, `{"numStartups": 3, "mcpServers": {"github": {"type": "stdio", "command": "gh"}, "whatsapp": `+entry+`}}`)
+}
+
+// httpEntry is the user-scope entry setup adds, with helper as its headersHelper.
+func httpEntry(helper string) string {
+	h, _ := json.Marshal(helper)
+	return `{"type": "http", "url": "` + testURL + `", "headersHelper": ` + string(h) + `}`
+}
+
+// TestRegisterClaudeCodeHTTPUnchangedWhenHelperMatches: the headersHelper in Claude Code's config runs
+// this binary, so a rerun changes nothing.
+func TestRegisterClaudeCodeHTTPUnchangedWhenHelperMatches(t *testing.T) {
+	for name, helper := range map[string]string{
+		"as setup writes it": "'" + testBin + "' headers",
+		"unquoted":           testBin + " headers",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(httpGetOutput("user", testURL))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, httpEntry(helper)), testBin, HTTP)
+			require.NoError(t, err)
+			require.Equal(t, Unchanged, got)
+			require.Equal(t, []string{getLine}, r.calls)
+		})
+	}
+}
+
+// TestRegisterClaudeCodeHTTPReplacesMovedHelper is whatsapp-mcp moved, for example from make install to
+// Homebrew: the entry's headersHelper still runs the old path, so setup adds the entry again for bin.
+func TestRegisterClaudeCodeHTTPReplacesMovedHelper(t *testing.T) {
+	for name, helper := range map[string]string{
+		"as setup writes it": "'/Users/someone/go/bin/whatsapp-mcp' headers",
+		"with a quote":       `'/Users/some one/it'\''s/whatsapp-mcp' headers`,
+		"unquoted":           "/Users/someone/go/bin/whatsapp-mcp headers",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(httpGetOutput("user", testURL))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, httpEntry(helper)), testBin, HTTP)
+			require.NoError(t, err)
+			require.Equal(t, Updated, got)
+			require.Equal(t, []string{getLine, removeLine, addJSONLine}, r.calls)
+		})
+	}
+}
+
+// TestRegisterClaudeCodeHTTPKeepsMovedHelperWithMoreSettings: adding the entry again would drop the
+// settings setup does not write, so setup leaves it and says how to replace it.
+func TestRegisterClaudeCodeHTTPKeepsMovedHelperWithMoreSettings(t *testing.T) {
+	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5}`
+	r := registered(httpGetOutput("user", testURL))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, entry), testBin, HTTP)
+	require.Equal(t, Unchanged, got)
+	require.ErrorContains(t, err, "/old/whatsapp-mcp")
+	require.ErrorContains(t, err, "timeout")
+	require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
+	require.Equal(t, []string{getLine}, r.calls)
+}
+
+// TestRegisterClaudeCodeHTTPFallsBackWithoutHelper: whenever Claude Code's config does not say which
+// binary the user-scope entry runs, setup does what it did before it read the file: unchanged.
+func TestRegisterClaudeCodeHTTPFallsBackWithoutHelper(t *testing.T) {
+	old := httpEntry("'/old/whatsapp-mcp' headers")
+	for name, config := range map[string]string{
+		"missing":                    filepath.Join(t.TempDir(), ".claude.json"),
+		"unreadable":                 t.TempDir(),
+		"malformed":                  writeConfig(t, `{"mcpServers": {"whatsapp": `+old+`,}}`),
+		"not an object":              writeConfig(t, `[]`),
+		"no mcpServers":              writeConfig(t, `{"numStartups": 3}`),
+		"mcpServers not an object":   writeConfig(t, `{"mcpServers": []}`),
+		"no whatsapp entry":          writeConfig(t, `{"mcpServers": {}}`),
+		"entry not an object":        claudeConfig(t, `"x"`),
+		"no headersHelper":           claudeConfig(t, `{"type": "http", "url": "`+testURL+`"}`),
+		"headersHelper not a string": claudeConfig(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": 1}`),
+		"another url":                claudeConfig(t, strings.Replace(old, testURL, "http://127.0.0.1:1/mcp", 1)),
+		"helper of another form":     claudeConfig(t, httpEntry("sh -c '/old/whatsapp-mcp headers'")),
+		"helper on PATH":             claudeConfig(t, httpEntry("whatsapp-mcp headers")),
+		"helper not headers":         claudeConfig(t, httpEntry("'/old/whatsapp-mcp' connect")),
+		"only in local scope":        writeConfig(t, `{"mcpServers": {}, "projects": {"`+testHome+`": {"mcpServers": {"whatsapp": `+old+`}}}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(httpGetOutput("user", testURL))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, config, testBin, HTTP)
+			require.NoError(t, err)
+			require.Equal(t, Unchanged, got)
+			require.Equal(t, []string{getLine}, r.calls)
+		})
+	}
+}
+
+// TestRegisterClaudeCodeHTTPIgnoresHelperWhenAnotherScopeWins: the entry Claude Code uses is in local or
+// project scope, so the user-scope entry in the config file is not what runs and is left as it is.
+func TestRegisterClaudeCodeHTTPIgnoresHelperWhenAnotherScopeWins(t *testing.T) {
+	for _, scope := range []string{localScope, projectScope} {
+		t.Run(scope, func(t *testing.T) {
+			r := registered(httpGetOutput(scope, testURL))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, httpEntry("'/old/whatsapp-mcp' headers")), testBin, HTTP)
+			require.NoError(t, err)
+			require.Equal(t, Unchanged, got)
+			require.Equal(t, []string{getLine}, r.calls)
+		})
+	}
+}
+
+func TestClaudeCodeConfig(t *testing.T) {
+	require.Equal(t, "/Users/someone/.claude.json", ClaudeCodeConfig(testHome, ""))
+	require.Equal(t, "/elsewhere/claude/.claude.json", ClaudeCodeConfig(testHome, "/elsewhere/claude"))
+	require.Equal(t, "/Users/someone/rel/.claude.json", ClaudeCodeConfig(testHome, "rel"),
+		"setup runs claude from home, so a relative CLAUDE_CONFIG_DIR is relative to home")
 }

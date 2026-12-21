@@ -71,7 +71,7 @@ Check it with `claude mcp get whatsapp`. Claude Code reads the change when a ses
 
 If a `whatsapp` server is also registered in local or project scope, Claude Code uses that one instead, and setup leaves it alone and tells you so. Remove it with `claude mcp remove whatsapp -s local` (or `-s project`) if you want the user-scope entry to apply.
 
-`claude mcp get whatsapp` shows the URL but not the `headersHelper`, so setup cannot tell when the path in it is out of date, for example after you move from `make install` to Homebrew. See [the troubleshooting guide](troubleshooting.md#claude-code-cannot-connect-after-whatsapp-mcp-moved).
+`claude mcp get whatsapp` shows the URL but not the `headersHelper`, so setup reads the `headersHelper` of the user-scope entry from Claude Code's own configuration file, `~/.claude.json` (or `.claude.json` in the folder `CLAUDE_CONFIG_DIR` names, if you set it). It only reads that file; every change goes through the `claude mcp` commands above. If the `headersHelper` runs a different `whatsapp-mcp` from the one you ran setup with, for example after you move from `make install` to Homebrew, setup removes the entry, adds it again with the current path, and reports `Claude Code: updated`. If it runs the same one, setup reports `unchanged` and runs nothing else. If setup cannot read the file, or the entry's `headersHelper` there is not a full path followed by `headers`, it leaves the entry alone and reports `unchanged`; see [the troubleshooting guide](troubleshooting.md#claude-code-cannot-connect-after-whatsapp-mcp-moved) for that case.
 
 With `--stdio`, setup registers `claude mcp add -s user whatsapp -- /opt/homebrew/bin/whatsapp-mcp serve` instead.
 
