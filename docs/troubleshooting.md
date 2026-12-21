@@ -230,6 +230,29 @@ whatsapp-mcp setup
 
 Then start a new Claude Code session.
 
+### Setup left Claude Code's entry alone because it may hold a secret
+
+Setup says `Claude Code: failed: the whatsapp server registered with Claude Code gets its token from "<old path>", not from this whatsapp-mcp ("<path>"), but setup left it alone because it also sets <settings>, which may hold a secret, ...`.
+
+**What it means:** whatsapp-mcp moved, so Claude Code's entry runs the old path, and the entry has settings setup does not write, such as `headers` or `env`. Setup would have to pass them to `claude` on its command line to keep them, and other users of the Mac can see a command line while it runs, so it changed nothing. Setup never prints the values.
+
+**Fix:** update the entry yourself.
+
+1. Open the configuration file the message names (`~/.claude.json`, or `.claude.json` in the folder `CLAUDE_CONFIG_DIR` names). Under `mcpServers`, copy the value of `whatsapp`: everything from its `{` to the matching `}`.
+2. In the copy, replace the `headersHelper` line with the one the message gives, such as `"headersHelper": "'/opt/homebrew/bin/whatsapp-mcp' headers"`.
+3. Remove the old entry and add the edited one, pasting your copy between the two `EOF` lines. The entry contains single quotes, so it is passed this way rather than in quotes on the command line:
+
+   ```console
+   claude mcp remove whatsapp -s user
+   claude mcp add-json --scope user whatsapp "$(cat <<'EOF'
+   {"type": "http", "url": "http://127.0.0.1:47613/mcp", "headersHelper": "'/opt/homebrew/bin/whatsapp-mcp' headers", "headers": {"X-Example": "your value"}}
+   EOF
+   )"
+   ```
+
+   Your settings are on `claude`'s command line while this runs, as with any `claude mcp add` command.
+4. Run `whatsapp-mcp setup` again. It reports `Claude Code: unchanged`. Start a new Claude Code session.
+
 ### Setup cannot install the server
 
 When setup cannot set up the server, because of any message below except the last two or because of `Token: failed` (see [The token file is refused](#the-token-file-is-refused)), it also leaves your clients as they were and says so under **MCP clients**:
@@ -246,6 +269,7 @@ A client that ran whatsapp-mcp itself keeps doing so, so nothing that worked sto
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the launcher and job file were removed so nothing is half-installed, run setup again`` | launchd would not load the job. Run setup again; if it fails the same way, the text after `failed twice:` says why. |
 | ``Server: failed: launchctl bootstrap <plist> failed twice: ...; the job is installed and will start at your next login, or load it now with `launchctl bootstrap gui/<uid> '<plist>'` `` | Run the command in the message, or log out and in. Your existing launcher was kept, with its permissions. |
 | ``Server: failed: the server job is installed but restarting it failed: ...; restart it with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` `` | The line above it says the launcher was installed or kept and `it has not been restarted (see below)`. The job is installed, so setup still sets up your clients. Run that command. The permission steps are still listed. |
+| `Claude Code: failed: the whatsapp server registered with Claude Code gets its token from "<old path>", not from this whatsapp-mcp ("<path>"), but setup left it alone because it also sets <settings>, which may hold a secret, ...` | whatsapp-mcp moved, and the entry has settings setup will not put on a command line. Follow [Setup left Claude Code's entry alone because it may hold a secret](#setup-left-claude-codes-entry-alone-because-it-may-hold-a-secret). |
 | `Claude Code: failed: the whatsapp server registered with Claude Code ... so setup left it alone. ...` | Your Claude Code entry has arguments or environment variables that switching would lose. Run `claude mcp remove whatsapp -s user` and setup again to use the local server, or run setup with `--stdio` to keep it. |
 
 Voice notes

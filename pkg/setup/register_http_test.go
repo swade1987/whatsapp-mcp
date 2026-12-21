@@ -233,11 +233,11 @@ func TestRegisterClaudeCodeHTTPReplacesMovedHelper(t *testing.T) {
 	}
 }
 
-// TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings: settings setup does not write are
-// carried over into the entry it adds again, so the user loses nothing.
+// TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings: settings setup does not write, and that
+// cannot hold a secret, are carried over into the entry it adds again, so the user loses nothing.
 func TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings(t *testing.T) {
-	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5, ` +
-		`"headers": {"X-Note": "a & b"}}`
+	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5000, ` +
+		`"note": "a & b"}`
 	r := registered(httpGetOutput("user", testURL))
 
 	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, entry), testBin, HTTP)
@@ -247,8 +247,33 @@ func TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings(t *testing.T) 
 	require.Equal(t, []string{getLine, removeLine}, r.calls[:2])
 	prefix := testClaude + " mcp add-json --scope user whatsapp "
 	require.True(t, strings.HasPrefix(r.calls[2], prefix), r.calls[2])
-	require.JSONEq(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": "'`+testBin+`' headers", "timeout": 5, `+
-		`"headers": {"X-Note": "a & b"}}`, strings.TrimPrefix(r.calls[2], prefix))
+	require.JSONEq(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": "'`+testBin+`' headers", "timeout": 5000, `+
+		`"note": "a & b"}`, strings.TrimPrefix(r.calls[2], prefix))
+}
+
+// TestRegisterClaudeCodeHTTPKeepsMovedHelperWithSecrets: a setting that may hold a secret would be on
+// claude's command line, where other users of the Mac can see it, so setup leaves the entry alone and
+// says how to replace it.
+func TestRegisterClaudeCodeHTTPKeepsMovedHelperWithSecrets(t *testing.T) {
+	for _, key := range []string{"headers", "env", "oauth", "apiKey", "Client_Secret", "accessToken", "PASSWORD"} {
+		t.Run(key, func(t *testing.T) {
+			entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5000, "` +
+				key + `": {"X-Api-Key": "invented-1"}}`
+			config := claudeConfig(t, entry)
+			r := registered(httpGetOutput("user", testURL))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, config, testBin, HTTP)
+			require.Equal(t, Unchanged, got)
+			require.ErrorContains(t, err, "/old/whatsapp-mcp")
+			require.ErrorContains(t, err, key)
+			require.ErrorContains(t, err, config)
+			require.ErrorContains(t, err, `"headersHelper": "'`+testBin+`' headers"`)
+			require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
+			require.ErrorContains(t, err, "claude mcp add-json --scope user whatsapp")
+			require.NotContains(t, err.Error(), "invented-1", "a secret's value never appears in setup's output")
+			require.Equal(t, []string{getLine}, r.calls)
+		})
+	}
 }
 
 // TestRegisterClaudeCodeHTTPReadsHelperBesideAMalformedServer: another server's entry being unreadable

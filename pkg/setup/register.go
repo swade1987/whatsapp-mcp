@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
@@ -78,7 +79,9 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 //   - An entry whose URL is ServerURL, in local or project scope: unchanged.
 //   - An entry whose URL is ServerURL, in user scope: get does not print the headersHelper, so it is read
 //     from config. If it runs another binary's headers subcommand, the entry is removed and added again
-//     for bin, keeping its other settings, and the outcome is Updated. Otherwise (the helper runs bin, or
+//     for bin, keeping its other settings, and the outcome is Updated. If one of those settings may hold
+//     a secret (see mayHoldSecret), it would be on claude's command line, which other users of the Mac
+//     can see, so the entry is left alone and the error says how to replace it by hand. Otherwise (the helper runs bin, or
 //     config is missing, unreadable or not JSON, or has no headersHelper setup can read for the entry):
 //     unchanged.
 //   - In user scope, running any binary with exactly `serve`, or with no arguments, and no environment
@@ -115,6 +118,7 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	e := parseMCPGet(out)
 	if transport == HTTP && e.scope == userScope && e.url == ServerURL {
 		e.helper, e.extra = readUserHelper(config)
+		e.config = config
 	}
 	outcome, err := claudeCodeChange(&e, bin, transport)
 	if err != nil || outcome == Unchanged {
@@ -164,8 +168,19 @@ func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, er
 func claudeCodeHTTPChange(e *mcpEntry, bin string) (Outcome, error) {
 	switch {
 	case e.url == ServerURL:
-		if old, ok := helperBinary(e.helper); !ok || old == bin {
+		old, ok := helperBinary(e.helper)
+		if !ok || old == bin {
 			return Unchanged, nil
+		}
+		if secrets := secretKeys(e.extra); len(secrets) > 0 {
+			helper, _ := encode(shellQuote(bin)+" headers", "") //nolint:errchkjson // encoding a string cannot fail
+			return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code gets its token from %q, not from "+
+				"this whatsapp-mcp (%q), but setup left it alone because it also sets %s, which may hold a secret, and adding "+
+				"the entry again would put that on claude's command line, where other users of this Mac can see it. To update "+
+				"it yourself, copy the whatsapp entry under mcpServers in %s, change it to read \"headersHelper\": %s, run "+
+				"`claude mcp remove whatsapp -s user`, then add the edited entry with `claude mcp add-json --scope user whatsapp`, "+
+				"quoted as the troubleshooting guide shows because the entry contains single quotes, and run setup again",
+				old, bin, strings.Join(secrets, ", "), e.config, helper)
 		}
 		return Updated, nil
 	case e.scope != userScope:
@@ -244,9 +259,9 @@ func commandError(what string, stderr []byte, err error) error {
 // mcpEntry is what `claude mcp get` reports about a server, with the headersHelper and the keys other
 // than type, url and headersHelper (extra) that Claude Code's config holds for a user-scope HTTP entry.
 type mcpEntry struct {
-	scope, command, args, url, helper string
-	env                               []string
-	extra                             map[string]json.RawMessage
+	scope, command, args, url, helper, config string
+	env                                       []string
+	extra                                     map[string]json.RawMessage
 }
 
 // ClaudeCodeConfig is the file Claude Code keeps user-scope MCP servers in: .claude.json in configDir
@@ -286,6 +301,21 @@ func readUserHelper(config string) (helper string, extra map[string]json.RawMess
 	delete(entry, "url")
 	delete(entry, "headersHelper")
 	return helper, entry
+}
+
+// secretKeys lists, sorted, the keys of extra that may hold a secret: headers and env, and any key whose
+// name contains token, secret, key, auth or password in any letter case.
+func secretKeys(extra map[string]json.RawMessage) []string {
+	var keys []string
+	for k := range extra {
+		lower := strings.ToLower(k)
+		if lower == "headers" || lower == "env" || strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
+			strings.Contains(lower, "key") || strings.Contains(lower, "auth") || strings.Contains(lower, "password") {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // helperBinary is the binary helper runs as `<binary> headers`, either single-quoted as addJSONArgs
