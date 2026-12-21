@@ -233,18 +233,34 @@ func TestRegisterClaudeCodeHTTPReplacesMovedHelper(t *testing.T) {
 	}
 }
 
-// TestRegisterClaudeCodeHTTPKeepsMovedHelperWithMoreSettings: adding the entry again would drop the
-// settings setup does not write, so setup leaves it and says how to replace it.
-func TestRegisterClaudeCodeHTTPKeepsMovedHelperWithMoreSettings(t *testing.T) {
-	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5}`
+// TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings: settings setup does not write are
+// carried over into the entry it adds again, so the user loses nothing.
+func TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings(t *testing.T) {
+	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5, ` +
+		`"headers": {"X-Note": "a & b"}}`
 	r := registered(httpGetOutput("user", testURL))
 
 	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, entry), testBin, HTTP)
-	require.Equal(t, Unchanged, got)
-	require.ErrorContains(t, err, "/old/whatsapp-mcp")
-	require.ErrorContains(t, err, "timeout")
-	require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
-	require.Equal(t, []string{getLine}, r.calls)
+	require.NoError(t, err)
+	require.Equal(t, Updated, got)
+	require.Len(t, r.calls, 3)
+	require.Equal(t, []string{getLine, removeLine}, r.calls[:2])
+	prefix := testClaude + " mcp add-json --scope user whatsapp "
+	require.True(t, strings.HasPrefix(r.calls[2], prefix), r.calls[2])
+	require.JSONEq(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": "'`+testBin+`' headers", "timeout": 5, `+
+		`"headers": {"X-Note": "a & b"}}`, strings.TrimPrefix(r.calls[2], prefix))
+}
+
+// TestRegisterClaudeCodeHTTPReadsHelperBesideAMalformedServer: another server's entry being unreadable
+// does not stop setup reading the whatsapp one.
+func TestRegisterClaudeCodeHTTPReadsHelperBesideAMalformedServer(t *testing.T) {
+	config := writeConfig(t, `{"mcpServers": {"other": "x", "whatsapp": `+httpEntry("'/old/whatsapp-mcp' headers")+`}}`)
+	r := registered(httpGetOutput("user", testURL))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, config, testBin, HTTP)
+	require.NoError(t, err)
+	require.Equal(t, Updated, got)
+	require.Equal(t, []string{getLine, removeLine, addJSONLine}, r.calls)
 }
 
 // TestRegisterClaudeCodeHTTPFallsBackWithoutHelper: whenever Claude Code's config does not say which

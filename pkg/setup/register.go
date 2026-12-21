@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/swade1987/whatsapp-mcp/pkg/localhttp"
@@ -78,9 +78,9 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 //   - An entry whose URL is ServerURL, in local or project scope: unchanged.
 //   - An entry whose URL is ServerURL, in user scope: get does not print the headersHelper, so it is read
 //     from config. If it runs another binary's headers subcommand, the entry is removed and added again
-//     for bin, and the outcome is Updated; if the entry also has settings setup does not write, it is
-//     left alone, and the error says how to replace it. Otherwise (the helper runs bin, or config is
-//     missing, unreadable or not JSON, or has no headersHelper setup can read for the entry): unchanged.
+//     for bin, keeping its other settings, and the outcome is Updated. Otherwise (the helper runs bin, or
+//     config is missing, unreadable or not JSON, or has no headersHelper setup can read for the entry):
+//     unchanged.
 //   - In user scope, running any binary with exactly `serve`, or with no arguments, and no environment
 //     variables: removed and added as an HTTP entry, and the outcome is Switched.
 //   - In user scope, anything else (a stdio entry with more arguments or environment variables, which
@@ -99,7 +99,7 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	}
 	add, addCmd := func(env []string) []string { return addArgs(bin, env) }, "claude mcp add"
 	if transport == HTTP {
-		add, addCmd = func([]string) []string { return addJSONArgs(bin) }, "claude mcp add-json"
+		add, addCmd = func([]string) []string { return addJSONArgs(bin, nil) }, "claude mcp add-json"
 	}
 	out, errOut, err := run(home, claude, "mcp", "get", serverName)
 	if err != nil {
@@ -123,7 +123,11 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	if _, errOut, err := run(home, claude, "mcp", "remove", "-s", "user", serverName); err != nil {
 		return Unchanged, commandError("claude mcp remove -s user "+serverName, errOut, err)
 	}
-	if _, errOut, err := run(home, claude, add(e.env)...); err != nil {
+	args := add(e.env)
+	if transport == HTTP {
+		args = addJSONArgs(bin, e.extra)
+	}
+	if _, errOut, err := run(home, claude, args...); err != nil {
 		return Unchanged, fmt.Errorf("the old whatsapp entry was removed from Claude Code, but adding the new one failed; "+
 			"run setup again: %w", commandError(addCmd, errOut, err))
 	}
@@ -160,15 +164,8 @@ func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, er
 func claudeCodeHTTPChange(e *mcpEntry, bin string) (Outcome, error) {
 	switch {
 	case e.url == ServerURL:
-		old, ok := helperBinary(e.helper)
-		if !ok || old == bin {
+		if old, ok := helperBinary(e.helper); !ok || old == bin {
 			return Unchanged, nil
-		}
-		if len(e.extra) > 0 {
-			return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code gets its token from %q, not %q, "+
-				"but it also sets %s, which adding it again would lose, so setup left it alone. To update it, run "+
-				"`claude mcp remove whatsapp -s user`, run setup again, and add those settings back",
-				old, bin, strings.Join(e.extra, ", "))
 		}
 		return Updated, nil
 	case e.scope != userScope:
@@ -197,12 +194,19 @@ func otherScopeError(e *mcpEntry) error {
 
 // addJSONArgs is the argument list for `claude mcp add-json` registering the local server, with bin's
 // headers subcommand as the headersHelper. Claude Code runs the helper through a shell, so bin is quoted.
-func addJSONArgs(bin string) []string {
+// extra holds settings of an entry being replaced, other than type, url and headersHelper, to keep.
+func addJSONArgs(bin string, extra map[string]json.RawMessage) []string {
 	cfg, _ := encode(struct { //nolint:errchkjson // three strings always encode
 		Type          string `json:"type"`
 		URL           string `json:"url"`
 		HeadersHelper string `json:"headersHelper"`
 	}{"http", ServerURL, shellQuote(bin) + " headers"}, "")
+	if len(extra) > 0 {
+		entry := maps.Clone(extra)
+		base, _ := decodeObject(cfg)
+		maps.Copy(entry, base)     // setup's type, url and headersHelper win
+		cfg, _ = encode(entry, "") //nolint:errchkjson // every value is JSON already
+	}
 	return []string{"mcp", "add-json", "--scope", "user", serverName, string(cfg)}
 }
 
@@ -241,7 +245,8 @@ func commandError(what string, stderr []byte, err error) error {
 // than type, url and headersHelper (extra) that Claude Code's config holds for a user-scope HTTP entry.
 type mcpEntry struct {
 	scope, command, args, url, helper string
-	env, extra                        []string
+	env                               []string
+	extra                             map[string]json.RawMessage
 }
 
 // ClaudeCodeConfig is the file Claude Code keeps user-scope MCP servers in: .claude.json in configDir
@@ -258,32 +263,29 @@ func ClaudeCodeConfig(home, configDir string) string {
 }
 
 // readUserHelper reads the headersHelper of the whatsapp entry in the top-level mcpServers of config
-// (user scope), if that entry points at ServerURL, and the entry's other keys besides type, url and
+// (user scope), if that entry points at ServerURL, and the entry's other settings besides type, url and
 // headersHelper. It returns "" if config cannot be read as such, so the caller behaves as if it did not
-// know the helper.
-func readUserHelper(config string) (helper string, extra []string) {
+// know the helper. Other servers' entries are not decoded, so one setup cannot read does not matter.
+func readUserHelper(config string) (helper string, extra map[string]json.RawMessage) {
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return "", nil
 	}
 	var root struct {
-		MCPServers map[string]map[string]json.RawMessage `json:"mcpServers"`
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if json.Unmarshal(data, &root) != nil {
+	var entry map[string]json.RawMessage
+	if json.Unmarshal(data, &root) != nil || json.Unmarshal(root.MCPServers[serverName], &entry) != nil {
 		return "", nil
 	}
-	entry := root.MCPServers[serverName]
 	var url string
 	if json.Unmarshal(entry["url"], &url) != nil || url != ServerURL || json.Unmarshal(entry["headersHelper"], &helper) != nil {
 		return "", nil
 	}
-	for k := range entry {
-		if k != "type" && k != "url" && k != "headersHelper" {
-			extra = append(extra, k)
-		}
-	}
-	slices.Sort(extra)
-	return helper, extra
+	delete(entry, "type")
+	delete(entry, "url")
+	delete(entry, "headersHelper")
+	return helper, entry
 }
 
 // helperBinary is the binary helper runs as `<binary> headers`, either single-quoted as addJSONArgs
