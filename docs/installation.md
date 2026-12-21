@@ -8,7 +8,7 @@ At a glance
 
 1. Install whatsapp-mcp with Homebrew.
 2. Run `whatsapp-mcp setup`. It installs a small local server that runs in the background while you are logged in, and connects your MCP clients to it.
-3. Give the server launcher Full Disk Access, and System & App Protection Override (called Accessibility before macOS 27.3), then restart the server.
+3. Give the server launcher Full Disk Access, and System & App Protection Override (called Accessibility before macOS 27.3).
 4. Give the backup launcher Full Disk Access.
 5. Restart your MCP clients.
 6. Ask your assistant to list your most recent WhatsApp chats.
@@ -86,17 +86,14 @@ The server needs two permissions: Full Disk Access to read WhatsApp's database, 
 On macOS 27.3, after a first setup with all three clients, the **What to do next** list reads as below. Follow it in order:
 
 1. Give the server launcher Full Disk Access and System & App Protection Override: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server` and choose Open, then make sure its switch is on. Then do the same in Privacy & Security > System & App Protection Override. Until you do, your clients cannot read WhatsApp or place drafts.
-2. Restart the server so it runs with those permissions: `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server`
-3. Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup` and choose Open, then make sure its switch is on. Until you do, every hourly backup fails.
-4. Start a new Claude Code session: sessions already running do not see the change.
-5. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
-6. Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again.
+2. Give the backup launcher Full Disk Access: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-backup` and choose Open, then make sure its switch is on. Until you do, every hourly backup fails.
+3. Start a new Claude Code session: sessions already running do not see the change.
+4. Quit Claude completely (Claude > Quit Claude, not just closing the window) and open it again.
+5. Quit Cursor completely (Cursor > Quit Cursor, not just closing the window) and open it again.
 
-Setup prints your own user name in place of `<you>` and your user ID in place of `<uid>`. Command-Shift-G is needed because the launchers are in a hidden folder. [The configuration guide](configuration.md#macos-permissions) explains why the pane's name changed in macOS 27.3; what macOS 27.0 to 27.2 call it has not been checked.
+Setup prints your own user name in place of `<you>`. The server does not need restarting: it picks up both permissions on your assistant's next request. Command-Shift-G is needed because the launchers are in a hidden folder. [The configuration guide](configuration.md#macos-permissions) explains why the pane's name changed in macOS 27.3; what macOS 27.0 to 27.2 call it has not been checked.
 
 Before macOS 27.3, step 1 reads "Give the server launcher Full Disk Access and Accessibility: in System Settings > Privacy & Security > Full Disk Access, click +, press Command-Shift-G, paste `/Users/<you>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server` and choose Open, then make sure its switch is on. Then do the same in Privacy & Security > Accessibility. Until you do, your clients cannot read WhatsApp or place drafts." If setup cannot read the macOS version, it names the permission "System & App Protection Override (called Accessibility before macOS 27.3)".
-
-Not yet checked on a real Mac: whether the **+** button in System & App Protection Override accepts the launcher's path the way Full Disk Access does. If it does not, [the troubleshooting guide](troubleshooting.md#drafting-fails-the-drafting-permission-is-missing) says what to check.
 
 The restart steps list only the clients setup set up. With `--skip-backup`, or on a rerun that keeps a launcher you already granted, there is no step for that launcher. When setup has nothing new for you to do, the list says so.
 

@@ -340,8 +340,7 @@ func serverStep(env *Env, opts *Options, r *report) bool {
 		r.fail("Server", err)
 	}
 	if copied {
-		r.grants = append(r.grants, serverGrant(launcher, r.permission()),
-			"Restart the server so it runs with those permissions: launchctl kickstart -k "+pkgsetup.ServerAgentTarget())
+		r.grants = append(r.grants, serverGrant(launcher, r.permission()))
 	}
 	if !tokenOK || err != nil && !notRestarted {
 		return false

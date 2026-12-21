@@ -234,8 +234,8 @@ func TestPermissionHint(t *testing.T) {
 	launcher := "/Users/someone/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server"
 	got := permissionHint(sapo, launcher)
 	require.Equal(t, "this server may not use "+sapo+": grant "+sapo+" to the server launcher "+launcher+
-		" (System Settings > Privacy & Security > "+sapo+"), then restart the server with `launchctl kickstart -k "+
-		fmt.Sprintf("gui/%d/com.swade1987.whatsapp-mcp.server", os.Getuid())+"` and try again", got)
+		" (System Settings > Privacy & Security > "+sapo+"), then try again. If it still fails, restart the server with `launchctl kickstart -k "+
+		fmt.Sprintf("gui/%d/com.swade1987.whatsapp-mcp.server", os.Getuid())+"`", got)
 	require.NotContains(t, got, "Accessibility")
 
 	require.Equal(t, "this server may not use "+sapo+": grant "+sapo+" to the app that runs your MCP client "+

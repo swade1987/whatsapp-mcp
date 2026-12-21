@@ -155,8 +155,8 @@ func permissionHint(permission, launcher string) string {
 			"(System Settings > Privacy & Security > %[1]s), restart it, then try again", permission)
 	}
 	return fmt.Sprintf("this server may not use %[1]s: grant %[1]s to the server launcher %[2]s "+
-		"(System Settings > Privacy & Security > %[1]s), then restart the server with "+
-		"`launchctl kickstart -k gui/%[3]d/%[4]s` and try again", permission, launcher, os.Getuid(), localhttp.ServerLabel)
+		"(System Settings > Privacy & Security > %[1]s), then try again. If it still fails, restart the server with "+
+		"`launchctl kickstart -k gui/%[3]d/%[4]s`", permission, launcher, os.Getuid(), localhttp.ServerLabel)
 }
 
 // queueStopWait bounds how long serve waits, once stopping, for the draft queue's worker to finish

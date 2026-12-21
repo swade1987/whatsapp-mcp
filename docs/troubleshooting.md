@@ -45,7 +45,7 @@ cannot read WhatsApp's data: macOS Full Disk Access is missing. Grant it to <hom
 
 **What it means:** the local server is running, but its launcher does not have Full Disk Access, so macOS refuses to let it open WhatsApp's database. Every tool returns this error until it does. The server keeps running and tries again at each tool call.
 
-**Fix:** grant Full Disk Access to the launcher at the path in the message: in System Settings > Privacy & Security > Full Disk Access, click **+**, press Command-Shift-G, paste the path and choose **Open**, then make sure its switch is on. If it is already listed, check that its switch is on. The message says the next tool call picks the grant up; this has not yet been checked on a real Mac, so if it does not, restart the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`.
+**Fix:** grant Full Disk Access to the launcher at the path in the message: in System Settings > Privacy & Security > Full Disk Access, click **+**, press Command-Shift-G, paste the path and choose **Open**, then make sure its switch is on. If it is already listed, check that its switch is on. The next tool call picks the grant up, with no restart. If it does not, restart the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`.
 
 A grant stops working when the launcher file is replaced, so if you deleted and recreated it, grant the new one and remove the old entry.
 
@@ -78,7 +78,7 @@ With the local server, the same message comes back from each tool call instead, 
 With the local server:
 
 ```text
-this server may not use <permission>: grant <permission> to the server launcher <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server (System Settings > Privacy & Security > <permission>), then restart the server with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server` and try again
+this server may not use <permission>: grant <permission> to the server launcher <home>/Library/Application Support/whatsapp-mcp/whatsapp-mcp-server (System Settings > Privacy & Security > <permission>), then try again. If it still fails, restart the server with `launchctl kickstart -k gui/<uid>/com.swade1987.whatsapp-mcp.server`
 ```
 
 With `--stdio`:
@@ -91,11 +91,11 @@ this server may not use <permission>: grant <permission> to the app that runs yo
 
 **What it means:** reading works, but macOS blocks the Accessibility calls that drafting needs to find WhatsApp's message box. With the local server, the permission belongs to the server launcher, not to your client's app; with `--stdio`, it belongs to the app that runs your MCP client.
 
-**Fix:** with the local server, in System Settings > Privacy & Security, open the pane the message names, click **+**, press Command-Shift-G, paste the launcher path from the message and choose **Open**, then make sure its switch is on. Then run the `launchctl kickstart` command from the message to restart the server, and ask for the draft again.
+**Fix:** with the local server, in System Settings > Privacy & Security, open the pane the message names, click **+**, press Command-Shift-G, paste the launcher path from the message and choose **Open**, then make sure its switch is on, and ask for the draft again. The server needs no restart: it picks the grant up on the next draft. If drafting still fails, run the `launchctl kickstart` command from the message to restart the server.
 
 With `--stdio`, add the app that runs your MCP client in the pane the message names, switch it on, then quit and reopen the app so it picks up the new grant.
 
-If you cannot add whatsapp-mcp to the Accessibility pane, use System & App Protection Override: [the configuration guide](configuration.md#macos-permissions) explains which pane applies to your macOS version, including that macOS 27.0 to 27.2 may name it differently, which has not been checked. Whether its **+** button accepts the launcher's path has not yet been checked on a real Mac by this project.
+If you cannot add whatsapp-mcp to the Accessibility pane, use System & App Protection Override: [the configuration guide](configuration.md#macos-permissions) explains which pane applies to your macOS version, including that macOS 27.0 to 27.2 may name it differently, which has not been checked.
 
 ### The backup fails: Full Disk Access
 

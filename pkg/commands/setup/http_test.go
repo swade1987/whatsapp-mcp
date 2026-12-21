@@ -99,9 +99,7 @@ func TestRunHTTPFirstTime(t *testing.T) {
 	grant := "Give the server launcher Full Disk Access and System & App Protection Override"
 	require.Contains(t, out, grant)
 	require.Contains(t, out, f.serverLauncher())
-	restart := "launchctl kickstart -k " + serverTarget()
-	require.Contains(t, out, restart)
-	require.Less(t, strings.Index(out, grant), strings.Index(out, restart), "grant first, then restart the server")
+	require.NotContains(t, out, "launchctl kickstart", "the server picks up new grants without a restart")
 	require.NotContains(t, out, "Give Claude", "the client apps need no permission")
 	require.NotContains(t, out, "Give Cursor")
 	require.NotContains(t, out, "Give your terminal app", "Claude Code no longer runs whatsapp-mcp from the terminal")

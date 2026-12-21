@@ -209,9 +209,7 @@ Setup's list of next steps names the right program for each permission. It canno
 1. Open System Settings > Privacy & Security > System & App Protection Override on macOS 27.3 and later, or Privacy & Security > Accessibility before.
 2. Add the same launcher or app in the same way, and make sure its switch is on.
 
-Whether the **+** button in System & App Protection Override accepts the launcher's path has not yet been checked on a real Mac by this project.
-
-After granting either permission, restart what holds it. For the server launcher, run `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`. For an app, quit it completely and open it again: an app that is already running does not pick up a new grant.
+After granting either permission to the server launcher, nothing needs restarting: the server picks them up on your assistant's next request. If a request still fails after you granted them, restart the server with `launchctl kickstart -k gui/$(id -u)/com.swade1987.whatsapp-mcp.server`. After granting one to an app (with `--stdio`), quit the app completely and open it again: an app that is already running does not pick up a new grant.
 
 ### Undoing the permissions
 

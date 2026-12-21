@@ -53,7 +53,7 @@ func TestInstallationGuideMatchesNextSteps(t *testing.T) {
 			steps = append(steps, strings.ReplaceAll(step, "<home>", "/Users/<you>"))
 		}
 	}
-	require.Len(t, steps, 6)
+	require.Len(t, steps, 5)
 	require.Equal(t, serverGrant(docServer, sapo), steps[0], "the golden file's first step is the server grant")
 	want := numbered(steps)
 	require.True(t, strings.Contains(guide, want),

@@ -33,9 +33,9 @@ Voice note transcription uses Whisper's multilingual `large-v3-turbo` model (`gg
 
 Reading needs Full Disk Access and drafting needs System & App Protection Override (Accessibility before macOS 27.3), because macOS protects WhatsApp's data and other apps' windows. By default both go to the server launcher; with `--stdio`, to the app that runs your MCP client. Setup cannot see what macOS has granted, so it lists the grants for you to check. See [the configuration guide](configuration.md#macos-permissions).
 
-### The local server is new and not yet checked end to end on a real Mac
+### The local server is new
 
-The local server's pieces are tested on their own, and a launcher's grants carrying over to the program it starts was measured on macOS 27.3. Reading and drafting through the installed server, with its launcher granted, has not yet been checked end to end on a real Mac by this project. Nor has whether a Full Disk Access grant reaches a server that is already running without a restart. If either fails for you, `whatsapp-mcp setup --stdio` returns to the earlier arrangement; please also open an issue.
+*Measured* on macOS 27.3 or later, December 2026: after setup, the server launcher was added under Full Disk Access and System & App Protection Override with the **+** button, and Claude Code then listed chats and placed a draft through the installed server, with no restart of the server. Not yet checked: older macOS versions, and a grant given after a request has already failed, which the server is built to pick up on the next request. If the local server does not work for you, `whatsapp-mcp setup --stdio` returns to the earlier arrangement; please also open an issue.
 
 ### The local server uses a fixed port
 
