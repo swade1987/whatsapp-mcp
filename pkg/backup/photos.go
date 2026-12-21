@@ -201,20 +201,26 @@ func ensureFolder(folder string) error {
 }
 
 // missingRootFix is what the warning for a missing photos folder tells the user to do.
-const missingRootFix = "if the folder is on a drive, connect the drive; if you deleted the folder, " +
-	"run whatsapp-mcp setup --backup-photos again, with the same --photos-dir, to create it"
+const missingRootFix = "if the folder is on a drive, connect the drive; otherwise run whatsapp-mcp setup --backup-photos " +
+	"again, with the same --photos-dir, to create it"
 
-// prepareRoot checks the photos folder exists and makes it private, once per run. It never creates the folder,
-// which setup does: a folder on a drive that is not connected must not be made on the Mac's own disk instead.
-// It returns false, after one warning, when the folder is missing or unusable, so the run does not warn per
-// photo and the rows stay for a later run. A folder that cannot be made 0700, as on some network shares, only
-// warns.
+// prepareRoot makes sure the photos folder exists and is private, once per run. It creates the folder only when
+// the folder it goes in exists, and never creates that one: a drive macOS mounts under /Volumes has no folder
+// there while it is not connected, so nothing is made on the Mac's own disk in its place. It returns false,
+// after one warning, when the folder is missing or unusable, so the run does not warn per photo and the rows
+// stay for a later run. A folder that cannot be made 0700, as on some network shares, only warns.
 func prepareRoot(dir string) bool {
 	st, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		if parent, perr := os.Stat(filepath.Dir(dir)); perr != nil || !parent.IsDir() {
+			zap.L().Warn("backup: photos folder missing; no photos copied this run", zap.String("fix", missingRootFix))
+			return false
+		}
+		if err = os.Mkdir(dir, 0o700); err == nil {
+			st, err = os.Stat(dir)
+		}
+	}
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		zap.L().Warn("backup: photos folder missing; no photos copied this run", zap.String("fix", missingRootFix))
-		return false
 	case err != nil:
 		zap.L().Warn("backup: photos folder unavailable; no photos copied this run", zap.NamedError("cause", pathFree(err)))
 		return false

@@ -221,7 +221,8 @@ Photos then go to `~/Pictures/WhatsApp`, which setup creates if it does not exis
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos --photos-dir ~/Pictures/WhatsApp-chats
 ```
 
-- **Who creates the folder.** Setup creates the folder when you turn copying on, and creates it again if you run the same command after deleting it. The backup never creates it, only the chat folders inside it, so a folder on a drive that is not connected is never made on your Mac's own disk instead. If setup cannot create the folder, for example because it is on a drive that is not connected, it says `Backup photos: failed` and leaves copying as it was.
+- **Who creates the folder.** Setup creates the folder when you turn copying on, and creates it again if you run the same command after deleting it. If setup cannot create the folder, for example because it is on a drive that is not connected, it says `Backup photos: failed` and leaves copying as it was. A backup run creates the folder only when the folder it goes in already exists, so a folder in your home folder that you deleted comes back on the next run. It never creates that outer folder, so a folder on a drive that macOS mounts under `/Volumes`, which has no folder there while the drive is not connected, gets nothing until the drive is back. That behaviour with a real drive unplugged has not yet been checked on a Mac.
+- **Choose a folder inside the drive.** For a drive, point `--photos-dir` at a folder inside it, such as `/Volumes/Photos/WhatsApp`, not at a mount point you made yourself. A mount point you created is an empty folder on your Mac's own disk while the drive is not mounted, so the backup cannot tell it from the drive and would copy photos onto your Mac's disk.
 - **Where the setting lives.** Setup writes the folder's path into a file named `backup-photos` in the state directory. Every backup run reads it, including the hourly job, whose launcher takes no flags. Every setup run says whether photos are being copied and where.
 - **Changing the folder.** Running setup with a different `--photos-dir` sends photos copied from then on to the new folder. Photos already copied stay in the old folder and are never copied again, so the new folder starts with new photos only. If you bring the old photos across yourself, do it before the next backup, or make sure you never replace a chat folder that is already in the new folder: the backup will not copy the photos in it again.
 - **Choosing a folder.** [The configuration guide](configuration.md#what-setup-configures) lists the folders setup refuses and the rules for `--photos-dir`. Choose a folder used only for this.
@@ -256,7 +257,7 @@ open ~/Pictures/WhatsApp
 If you chose another folder, open that one instead. These warnings in the log are about photos; [the troubleshooting guide](troubleshooting.md#backup-job) says what to do about each. If no photos appear and there is no warning, see [Photos are not appearing in the folder](troubleshooting.md#photos-are-not-appearing-in-the-folder).
 
 - `backup: photos setting unreadable, copying no photos this run`: the `backup-photos` file is empty, does not hold an absolute path, or cannot be read. Messages are still backed up.
-- `backup: photos folder missing; no photos copied this run`: the folder does not exist, usually because the drive it is on is not connected.
+- `backup: photos folder missing; no photos copied this run`: neither the folder nor the folder it goes in exists, usually because the drive it is on is not connected.
 - `backup: photos folder unavailable; no photos copied this run`
 - `backup: could not make the photos folder private`
 - `backup: list photos to copy`, `backup: create photo folder`, `backup: copy photo`, `backup: record photo copy` and `backup: set photo time`, which are about one photo or one run's list of photos.
@@ -293,7 +294,7 @@ WhatsApp/
 
 The backup copies each photo once, so a photo you deleted or moved out of the folder stays gone. To copy photos again, mark them as not yet copied in the backup database. The next run then copies every photo that is no longer in its place, and records each one that still is as copied without touching it, so nothing in the folder is overwritten.
 
-1. If you deleted the whole photos folder, run setup again to create it, with `--photos-dir` if you use a folder other than `~/Pictures/WhatsApp`, because the backup does not create it:
+1. If you deleted the whole photos folder, run setup again to create it, with `--photos-dir` if you use a folder other than `~/Pictures/WhatsApp`. The backup recreates it too, but only when the folder it goes in exists:
 
    ```console
    whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
@@ -306,7 +307,7 @@ The backup copies each photo once, so a photo you deleted or moved out of the fo
      "UPDATE messages SET photo_copy_path = NULL, photo_copied_at = NULL WHERE photo_copy_path IS NOT NULL;"
    ```
 
-   To copy only one chat's photos again, add `AND chat_id IN (SELECT chat_id FROM chats WHERE name = 'Family')` before the `;`, with the chat's name in place of `Family`.
+   To copy only one chat's photos again, add `AND chat_id IN (SELECT chat_id FROM chats WHERE name = 'Family')` before the `;`, with the chat's name in place of `Family`. If the name has a `'` in it, write it twice, as in `'Sam''s group'`.
 
 3. Wait for the next hourly run, or start it now as in [Check photos are being copied](#check-photos-are-being-copied). Its `photos_copied` counts the photos it copied again, with any new ones.
 
@@ -315,12 +316,13 @@ You can do this while the hourly job is installed. The statement changes the pho
 Two things to know first:
 
 - **Renamed chats.** Photos are copied into the folder for the chat's current name. A photo whose copy is in the folder of the chat's old name is copied again into the new one, so you get a second copy.
+- **A changed time zone.** File names start with the time the photo was sent in your Mac's current time zone. If you have changed time zone since a photo was copied, its new name differs from the old one, so a copy still in the folder is copied again under the new name.
 - **Photos WhatsApp no longer has.** A photo whose original WhatsApp has deleted cannot be copied again. Its copy, if it is still in the folder, stays where it is, but the backup no longer records where, and `photo_copy_path` for it stays empty unless WhatsApp downloads the photo again.
 
 ### Disk space and privacy
 
 - **Disk space.** When the photos folder is on the same APFS volume as WhatsApp's data, as `~/Pictures/WhatsApp` usually is, each copy is a clone that shares the original's storage, so it takes almost no extra space at first. If WhatsApp later deletes the original, the copy becomes the only holder of the data and takes the space then. On another drive, such as an external one, or a disk that is not APFS, each photo is a full copy, so the first run can need as much space as all your downloaded photos. Tools that add up file sizes, such as `du`, count each clone at its full size, so a folder of clones looks much bigger than the space it takes; the free space on the disk is the true measure.
-- **A folder that is not there.** If the photos folder is missing, for example because it is on a drive that is not connected, the run logs one warning and copies nothing, and photos are copied on the first run after it is back. The backup never creates the photos folder itself, so it never fills your Mac's own disk in place of a drive that is not connected; run setup with `--backup-photos` again if you deleted the folder.
+- **A folder that is not there.** If the photos folder is missing and so is the folder it goes in, as with a drive that is not connected, the run logs one warning and copies nothing, and photos are copied on the first run after it is back. If only the photos folder is missing, the run creates it. See [who creates the folder](#photos) and why to choose a folder inside a drive rather than a mount point you made.
 - **Permissions.** Photos are saved so only your user can open them (mode 0600) in folders only your user can open (mode 0700). Each run that copies photos sets the top folder to 0700, even when it already existed, and sets each chat's folder to 0700 as it copies into it. So pointing `--photos-dir` at a folder you share with other people removes their access to it.
 - **Do not use a synced folder you did not mean to.** Folders inside `~/Desktop` and `~/Documents` are uploaded to iCloud Drive when "Desktop & Documents Folders" is switched on, which sends your photos off the Mac. Choose a folder outside them if you use that setting.
 - **Copies outlast the message.** A copy stays on your Mac after the message is deleted in WhatsApp, whether you, the sender or a disappearing-messages timer deleted it, as long as a backup copied it before then. Keep that in mind for photos someone may expect to disappear.

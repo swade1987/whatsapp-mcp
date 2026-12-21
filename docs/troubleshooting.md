@@ -507,9 +507,9 @@ See [the backup guide](backup.md#photos).
 
 ### `"msg":"backup: photos folder missing; no photos copied this run"`
 
-**What it means:** this is a warning. The messages were backed up, but the photos folder does not exist, so the backup copied no photos. The usual reason is a folder on an external or network drive that is not connected; the other is that you deleted the folder. The backup never creates the photos folder, so that it never fills your Mac's own disk in place of a drive that is not connected. The `fix` field repeats what to do. Nothing is lost: the photos are copied on the first run after the folder is back.
+**What it means:** this is a warning. The messages were backed up, but neither the photos folder nor the folder it goes in exists, so the backup copied no photos. The usual reason is a folder on an external or network drive that is not connected. A run creates a missing photos folder only when the folder it goes in exists, so a drive mounted under `/Volumes` that is not connected gets nothing; this has not yet been checked on a Mac with a real drive. The `fix` field repeats what to do. Nothing is lost: the photos are copied on the first run after the folder is back.
 
-**Fix:** if the folder is on a drive, connect the drive. If you deleted the folder, run setup again to create it, with `--photos-dir` if you use a folder other than `~/Pictures/WhatsApp`:
+**Fix:** if the folder is on a drive, connect the drive. Otherwise, run setup again to create the folder, with `--photos-dir` if you use a folder other than `~/Pictures/WhatsApp`:
 
 ```console
 whatsapp-mcp setup --skip-model --skip-clients --skip-backup --backup-photos
@@ -525,9 +525,9 @@ Photos already copied into the deleted folder are not copied again unless you as
 
 ### `Backup photos: failed: create the photos folder: ...` from setup
 
-**What it means:** setup could not create the photos folder, so it left photo copying as it was. The text after `create the photos folder:` says why. The usual reason is a folder on a drive that is not connected, whose path then cannot be created. A message that the photos folder `is a file, not a folder` means `--photos-dir` names a file.
+**What it means:** setup could not create the photos folder, so it left photo copying as it was. The text after `create the photos folder:` says why. The usual reason is a folder on a drive that is not connected, whose path then cannot be created. A message that the photos folder `is a file, not a folder` means `--photos-dir` names a file, and `is a symlink to something that does not exist` means it names a symlink whose target is gone.
 
-**Fix:** connect the drive and run setup again, or choose another folder with `--photos-dir`, as described in [the backup guide](backup.md#photos).
+**Fix:** connect the drive and run setup again, or remove the file or symlink, or choose another folder with `--photos-dir`, as described in [the backup guide](backup.md#photos).
 
 ### `"msg":"backup: could not make the photos folder private"`
 
@@ -547,7 +547,7 @@ The others are `backup: create photo folder`, `backup: record photo copy`, `back
 
 Check these in order:
 
-- **Copying is on.** Run `whatsapp-mcp setup --skip-model --skip-clients --skip-backup`. Its output says whether backups copy photos and to which folder. If it says they do not, turn copying on as described in [the backup guide](backup.md#photos).
+- **Copying is on.** Run `whatsapp-mcp setup --skip-model --skip-clients --skip-backup`. Its output says whether backups copy photos and to which folder. If it says they do not, turn copying on as described in [the backup guide](backup.md#photos). If it says the folder does not exist, connect the drive it is on, or run setup with `--backup-photos` and your `--photos-dir` to create it.
 - **A backup has run since you turned it on.** Look for `photos_copied` on the latest `"msg":"backup complete"` line in `backup.log`, as described in [Check photos are being copied](backup.md#check-photos-are-being-copied).
 - **WhatsApp has downloaded the photo.** Only photos on this Mac can be copied. Open the photo in WhatsApp once to download it; the next backup copies it.
 - **You did not delete or move it from the folder.** Each photo is copied once. A photo you deleted or moved out of the folder is not copied again unless you [copy photos again](backup.md#copy-photos-again).

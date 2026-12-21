@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -680,6 +681,12 @@ func photosOn(opts *Options, path, stored string, readErr error, r *report) {
 	r.linef("Photos are copied to %s by every backup. Run setup with --no-backup-photos to stop that.", opts.PhotosDir)
 }
 
+// photosDirMissing reports whether nothing is at path.
+func photosDirMissing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 // makePhotosDir creates dir, private to the user, unless it is already a folder, and says whether it did.
 func makePhotosDir(dir string) (bool, error) {
 	st, err := os.Stat(dir)
@@ -688,6 +695,10 @@ func makePhotosDir(dir string) (bool, error) {
 		return false, nil
 	case err == nil:
 		return false, fmt.Errorf("the photos folder %s is a file, not a folder", dir)
+	}
+	if lst, lerr := os.Lstat(dir); lerr == nil && lst.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("the photos folder %s is a symlink to something that does not exist; "+
+			"remove it or choose another folder with --photos-dir", dir)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create the photos folder: %w; if it is on a drive, connect the drive and run setup again", err)
@@ -700,6 +711,10 @@ func photosUnchanged(path, stored string, readErr error, r *report) {
 	switch {
 	case readErr != nil:
 		r.fail("Backup photos", readErr)
+	case stored != "" && photosDirMissing(stored):
+		r.linef("Backups copy photos to %s, because %s exists, but %s does not exist. "+
+			"If it is on a drive, connect the drive; otherwise run setup with --backup-photos --photos-dir %s to create it.",
+			stored, path, stored, stored)
 	case stored != "":
 		r.linef("Backups copy photos to %s, because %s exists. Run setup with --no-backup-photos to stop that.", stored, path)
 	default:

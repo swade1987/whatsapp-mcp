@@ -524,3 +524,37 @@ func TestTheRecopyStatementCopiesOnlyWhatIsMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyPhotosRecreatesARootWhoseParentExists(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	t.Cleanup(zap.ReplaceGlobals(zap.New(core)))
+	b := openTemp(t)
+	addChat(t, b, 1, "Chat A", "a@lid")
+	addMedia(t, b, 11, 1, "image", writeSrc(t, "1.jpg", "one"), "2026-12-18T14:03:22Z")
+	// A folder in the home directory that was deleted, or that a 1.2.0 setup never created.
+	dir := filepath.Join(t.TempDir(), "WhatsApp")
+	if n := b.copyPhotos(context.Background(), dir); n != 1 {
+		t.Errorf("copied %d, want 1", n)
+	}
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v", st.Mode().Perm())
+	}
+	if entries := logs.All(); len(entries) != 0 {
+		t.Errorf("warnings %v", entries)
+	}
+}
+
+func TestBackupGuideGivesTheRecopyStatement(t *testing.T) {
+	// The repository path docs/backup.md in this call makes .github/scripts/docs-only.sh treat the page as code.
+	data, err := os.ReadFile("../../docs/backup.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), strings.TrimSuffix(recopyStatement, ";")) {
+		t.Errorf("docs/backup.md does not give the statement %q", recopyStatement)
+	}
+}

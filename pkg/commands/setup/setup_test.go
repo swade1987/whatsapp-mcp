@@ -923,3 +923,29 @@ func TestPhotosChoiceSeesThroughSymlinksAndCase(t *testing.T) {
 		require.Equal(t, ok, path, "the folder is stored as given, not resolved")
 	}
 }
+
+func TestRunRefusesADanglingSymlinkAsThePhotosFolder(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
+	link := filepath.Join(f.env.Home, "photos")
+	require.NoError(t, os.Symlink(filepath.Join(f.env.Home, "absent", "x"), link))
+	f.opts.BackupPhotos, f.opts.PhotosDir = PhotosOn, link
+
+	require.ErrorContains(t, f.run(), "1 step failed")
+	require.Contains(t, f.out.String(), "is a symlink to something that does not exist")
+	require.NotContains(t, f.out.String(), "connect the drive")
+	require.NoFileExists(t, backup.PhotosPath(f.opts.StateDir))
+}
+
+func TestRunSaysWhenTheChosenPhotosFolderIsMissing(t *testing.T) {
+	f := newFixture(t)
+	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
+	dir := filepath.Join(f.env.Home, "Drive", "WhatsApp")
+	require.NoError(t, os.MkdirAll(f.opts.StateDir, 0o700))
+	require.NoError(t, backup.SetPhotosDir(f.opts.StateDir, dir))
+
+	require.NoError(t, f.run(), "a missing folder is not a failed step")
+	require.Contains(t, f.out.String(), dir+" does not exist")
+	require.Contains(t, f.out.String(), "--backup-photos")
+	require.NoDirExists(t, dir, "a run without either flag creates nothing")
+}
