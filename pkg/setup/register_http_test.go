@@ -306,6 +306,7 @@ func TestRegisterClaudeCodeHTTPFallsBackWithoutHelper(t *testing.T) {
 		"another url":                claudeConfig(t, strings.Replace(old, testURL, "http://127.0.0.1:1/mcp", 1)),
 		"helper of another form":     claudeConfig(t, httpEntry("sh -c '/old/whatsapp-mcp headers'")),
 		"helper on PATH":             claudeConfig(t, httpEntry("whatsapp-mcp headers")),
+		"quoted helper on PATH":      claudeConfig(t, httpEntry("'whatsapp-mcp' headers")),
 		"helper not headers":         claudeConfig(t, httpEntry("'/old/whatsapp-mcp' connect")),
 		"only in local scope":        writeConfig(t, `{"mcpServers": {}, "projects": {"`+testHome+`": {"mcpServers": {"whatsapp": `+old+`}}}}`),
 	} {

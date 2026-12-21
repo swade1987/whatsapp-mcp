@@ -228,6 +228,8 @@ claude mcp remove whatsapp -s user
 whatsapp-mcp setup
 ```
 
+Setup adds only the URL and `headersHelper`, so any other settings the old entry had are lost. If you added settings of your own, such as `headers` or `timeout`, copy the `whatsapp` entry from Claude Code's configuration file first, and add them back afterwards as in [Setup left Claude Code's entry alone because it may hold a secret](#setup-left-claude-codes-entry-alone-because-it-may-hold-a-secret).
+
 Then start a new Claude Code session.
 
 ### Setup left Claude Code's entry alone because it may hold a secret

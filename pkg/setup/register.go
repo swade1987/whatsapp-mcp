@@ -328,7 +328,7 @@ func helperBinary(helper string) (bin string, ok bool) {
 	}
 	if len(cmd) >= 2 && cmd[0] == '\'' && cmd[len(cmd)-1] == '\'' {
 		bin = strings.ReplaceAll(cmd[1:len(cmd)-1], `'\''`, "'")
-		return bin, bin != "" && shellQuote(bin) == cmd
+		return bin, filepath.IsAbs(bin) && shellQuote(bin) == cmd
 	}
 	return cmd, filepath.IsAbs(cmd) && !strings.ContainsAny(cmd, " \t\n'\"\\$`;&|<>(){}[]*?#~!")
 }
