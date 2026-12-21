@@ -621,7 +621,8 @@ func transcriptionStep(opts *Options, r *report) {
 }
 
 // photosStep writes or removes pkgbackup.PhotosFile as opts asks, or says how to. The file applies to
-// every backup run, so this runs even with --skip-backup.
+// every backup run, so this runs even with --skip-backup. Turning copying on also creates the photos folder,
+// because the backup never does: it skips a folder that is missing, such as one on a drive that is not connected.
 func photosStep(opts *Options, r *report) {
 	path := pkgbackup.PhotosPath(opts.StateDir)
 	stored, readErr := pkgbackup.PhotosDir(opts.StateDir)
@@ -630,22 +631,7 @@ func photosStep(opts *Options, r *report) {
 	}
 	switch opts.BackupPhotos {
 	case PhotosOn:
-		if readErr == nil && stored == opts.PhotosDir {
-			r.linef("Photos are already copied to %s by every backup: %s says so.", stored, path)
-			return
-		}
-		if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
-			r.fail("Backup photos", err)
-			return
-		}
-		if err := pkgbackup.SetPhotosDir(opts.StateDir, opts.PhotosDir); err != nil {
-			r.fail("Backup photos", err)
-			return
-		}
-		if readErr == nil && stored != "" {
-			r.linef("Changed the photos folder from %s to %s. Photos already copied to %s are kept.", stored, opts.PhotosDir, stored)
-		}
-		r.linef("Photos are copied to %s by every backup. Run setup with --no-backup-photos to stop that.", opts.PhotosDir)
+		photosOn(opts, path, stored, readErr, r)
 	case PhotosOff:
 		if readErr == nil && stored == "" {
 			r.linef("Copying photos in backups is already off: %s does not exist.", path)
@@ -663,6 +649,50 @@ func photosStep(opts *Options, r *report) {
 	default:
 		photosUnchanged(path, stored, readErr, r)
 	}
+}
+
+// photosOn turns photo copying on: it creates the photos folder, then writes the setting unless it already
+// names that folder.
+func photosOn(opts *Options, path, stored string, readErr error, r *report) {
+	created, err := makePhotosDir(opts.PhotosDir)
+	if err != nil {
+		r.fail("Backup photos", err)
+		return
+	}
+	if created {
+		r.linef("Created the photos folder %s.", opts.PhotosDir)
+	}
+	if readErr == nil && stored == opts.PhotosDir {
+		r.linef("Photos are already copied to %s by every backup: %s says so.", stored, path)
+		return
+	}
+	if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
+		r.fail("Backup photos", err)
+		return
+	}
+	if err := pkgbackup.SetPhotosDir(opts.StateDir, opts.PhotosDir); err != nil {
+		r.fail("Backup photos", err)
+		return
+	}
+	if readErr == nil && stored != "" {
+		r.linef("Changed the photos folder from %s to %s. Photos already copied to %s are kept.", stored, opts.PhotosDir, stored)
+	}
+	r.linef("Photos are copied to %s by every backup. Run setup with --no-backup-photos to stop that.", opts.PhotosDir)
+}
+
+// makePhotosDir creates dir, private to the user, unless it is already a folder, and says whether it did.
+func makePhotosDir(dir string) (bool, error) {
+	st, err := os.Stat(dir)
+	switch {
+	case err == nil && st.IsDir():
+		return false, nil
+	case err == nil:
+		return false, fmt.Errorf("the photos folder %s is a file, not a folder", dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, fmt.Errorf("create the photos folder: %w; if it is on a drive, connect the drive and run setup again", err)
+	}
+	return true, nil
 }
 
 // photosUnchanged reports the current photos setting, or that it cannot be read.
