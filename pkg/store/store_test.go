@@ -36,7 +36,7 @@ func openWith(t *testing.T, stmts ...string) *Store {
 	db, err := sql.Open("sqlite", filepath.Join(dir, "ChatStorage.sqlite"))
 	require.NoError(t, err)
 	for _, q := range stmts {
-		_, err = db.Exec(q)
+		_, err = db.ExecContext(context.Background(), q)
 		require.NoError(t, err, q)
 	}
 	require.NoError(t, db.Close())
