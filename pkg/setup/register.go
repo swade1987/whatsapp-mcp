@@ -44,6 +44,10 @@ const (
 const ServerURL = "http://" + localhttp.DefaultAddr + localhttp.MCPPath
 
 const (
+	// secretSettingsURL is the troubleshooting section for a moved Claude Code entry that setup leaves
+	// alone because its settings may hold a secret.
+	secretSettingsURL = "https://github.com/swade1987/whatsapp-mcp/blob/main/docs/troubleshooting.md" +
+		"#setup-left-claude-codes-entry-alone-because-it-may-hold-a-secret"
 	// serverName is the name whatsapp-mcp is registered under in every MCP client.
 	serverName = "whatsapp"
 	// userScope is the Claude Code scope setup registers in.
@@ -179,8 +183,8 @@ func claudeCodeHTTPChange(e *mcpEntry, bin string) (Outcome, error) {
 				"the entry again would put that on claude's command line, where other users of this Mac can see it. To update "+
 				"it yourself, copy the whatsapp entry under mcpServers in %s, change it to read \"headersHelper\": %s, run "+
 				"`claude mcp remove whatsapp -s user`, then add the edited entry with `claude mcp add-json --scope user whatsapp`, "+
-				"quoted as the troubleshooting guide shows because the entry contains single quotes, and run setup again",
-				old, bin, strings.Join(secrets, ", "), e.config, helper)
+				"quoted as %s shows because the entry contains single quotes, and run setup again",
+				old, bin, strings.Join(secrets, ", "), e.config, helper, secretSettingsURL)
 		}
 		return Updated, nil
 	case e.scope != userScope:

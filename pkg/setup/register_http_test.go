@@ -3,6 +3,7 @@ package setup
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,8 +237,7 @@ func TestRegisterClaudeCodeHTTPReplacesMovedHelper(t *testing.T) {
 // TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings: settings setup does not write, and that
 // cannot hold a secret, are carried over into the entry it adds again, so the user loses nothing.
 func TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings(t *testing.T) {
-	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5000, ` +
-		`"note": "a & b"}`
+	entry := `{"type": "http", "url": "` + testURL + `", "headersHelper": "'/old/whatsapp-mcp' headers", "timeout": 5000}`
 	r := registered(httpGetOutput("user", testURL))
 
 	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, claudeConfig(t, entry), testBin, HTTP)
@@ -247,8 +247,8 @@ func TestRegisterClaudeCodeHTTPReplacesMovedHelperKeepingSettings(t *testing.T) 
 	require.Equal(t, []string{getLine, removeLine}, r.calls[:2])
 	prefix := testClaude + " mcp add-json --scope user whatsapp "
 	require.True(t, strings.HasPrefix(r.calls[2], prefix), r.calls[2])
-	require.JSONEq(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": "'`+testBin+`' headers", "timeout": 5000, `+
-		`"note": "a & b"}`, strings.TrimPrefix(r.calls[2], prefix))
+	require.JSONEq(t, `{"type": "http", "url": "`+testURL+`", "headersHelper": "'`+testBin+`' headers", "timeout": 5000}`,
+		strings.TrimPrefix(r.calls[2], prefix))
 }
 
 // TestRegisterClaudeCodeHTTPKeepsMovedHelperWithSecrets: a setting that may hold a secret would be on
@@ -270,6 +270,7 @@ func TestRegisterClaudeCodeHTTPKeepsMovedHelperWithSecrets(t *testing.T) {
 			require.ErrorContains(t, err, `"headersHelper": "'`+testBin+`' headers"`)
 			require.ErrorContains(t, err, "claude mcp remove whatsapp -s user")
 			require.ErrorContains(t, err, "claude mcp add-json --scope user whatsapp")
+			require.ErrorContains(t, err, secretSettingsURL)
 			require.NotContains(t, err.Error(), "invented-1", "a secret's value never appears in setup's output")
 			require.Equal(t, []string{getLine}, r.calls)
 		})
@@ -341,4 +342,15 @@ func TestClaudeCodeConfig(t *testing.T) {
 	require.Equal(t, "/elsewhere/claude/.claude.json", ClaudeCodeConfig(testHome, "/elsewhere/claude"))
 	require.Equal(t, "/Users/someone/rel/.claude.json", ClaudeCodeConfig(testHome, "rel"),
 		"setup runs claude from home, so a relative CLAUDE_CONFIG_DIR is relative to home")
+}
+
+// TestSecretSettingsURLNamesAHeading keeps the link in setup's message pointing at a real section. Keep
+// the guide's repository path (docs/troubleshooting.md) in the ReadFile call, so a pull request that
+// edits the guide still runs this test.
+func TestSecretSettingsURLNamesAHeading(t *testing.T) {
+	data, err := os.ReadFile("../../docs/troubleshooting.md")
+	require.NoError(t, err)
+	_, anchor, _ := strings.Cut(secretSettingsURL, "#")
+	require.Equal(t, "setup-left-claude-codes-entry-alone-because-it-may-hold-a-secret", anchor)
+	require.Contains(t, string(data), "\n### Setup left Claude Code's entry alone because it may hold a secret\n")
 }

@@ -219,7 +219,7 @@ The full message, in `server.log`, ends with: ``Put whatsapp-mcp back at that pa
 
 **What it means:** Claude Code's entry runs `whatsapp-mcp headers` from the path whatsapp-mcp had when setup added it, and nothing is there any more.
 
-**Fix:** run `whatsapp-mcp setup` from the install you use now, then start a new Claude Code session. Setup reads the old path from Claude Code's configuration file and, when it differs, adds the entry again and reports `Claude Code: updated` ([how setup checks it](configuration.md#claude-code)).
+**Fix:** run `whatsapp-mcp setup` from the install you use now, then start a new Claude Code session. Setup reads the old path from Claude Code's configuration file and, when it differs, adds the entry again and reports `Claude Code: updated` ([how setup checks it](configuration.md#claude-code)). If it reports `Claude Code: failed:` because the entry has settings that may hold a secret, follow [Setup left Claude Code's entry alone because it may hold a secret](#setup-left-claude-codes-entry-alone-because-it-may-hold-a-secret).
 
 If setup still says `Claude Code: unchanged`, it could not read the path: for example, the file is not where setup looks, or the `headersHelper` was written by hand in another form. Remove the entry and let setup add it again with the current path:
 
@@ -257,7 +257,7 @@ Setup says `Claude Code: failed: the whatsapp server registered with Claude Code
 
 ### Setup cannot install the server
 
-When setup cannot set up the server, because of any message below except the last two or because of `Token: failed` (see [The token file is refused](#the-token-file-is-refused)), it also leaves your clients as they were and says so under **MCP clients**:
+When setup cannot set up the server, because of any message below except the restart message and the two `Claude Code: failed` messages, or because of `Token: failed` (see [The token file is refused](#the-token-file-is-refused)), it also leaves your clients as they were and says so under **MCP clients**:
 
 ```text
 Left each client as it was, because the local server could not be set up (see Local server above). Fix that and run setup again, or run setup with --stdio to have each client run whatsapp-mcp itself.
