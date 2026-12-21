@@ -320,11 +320,9 @@ func TestPinnedChatsAreOrderedByTheirRealLastMessage(t *testing.T) {
 	}
 
 	// The times a client sees must never be out of order.
-	all, err := s.ListChats(ctx, ChatFilter{})
-	require.NoError(t, err)
-	for i := 1; i < len(all); i++ {
-		require.False(t, all[i].LastTime.After(all[i-1].LastTime), "%s (%v) is listed after %s (%v)",
-			all[i].Name, all[i].LastTime, all[i-1].Name, all[i-1].LastTime)
+	for i := 1; i < len(everyone); i++ {
+		require.False(t, everyone[i].LastTime.After(everyone[i-1].LastTime), "%s (%v) is listed after %s (%v)",
+			everyone[i].Name, everyone[i].LastTime, everyone[i-1].Name, everyone[i-1].LastTime)
 	}
 
 	// FindChats follows the same order. "e" matches several chat names, including these four.

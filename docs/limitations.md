@@ -131,7 +131,7 @@ Message text and transcripts are capped at 4,000 characters in tool output, to b
 
 ### Pinned chats are not listed first
 
-WhatsApp shows pinned chats at the top of its own chat list. `list_chats` does not: it orders every chat by the time of its last message, newest first, so a small `limit` returns your most recent chats and a pinned chat whose last message is old can fall outside it. Each chat still carries `pinned`, so the assistant can tell which are pinned. The order follows the `last_message_at` times shown. A chat with no time at all comes last. `find_contact` orders its matches the same way.
+WhatsApp shows pinned chats at the top of its own chat list. `list_chats` does not: it orders every chat by the time of its last message, newest first, so a small `limit` returns your most recent chats and a pinned chat whose last message is old can fall outside it. Each chat still carries `pinned`, so the assistant can tell which are pinned. A chat with no last-message time at all comes last. `find_contact` orders its matches the same way.
 
 ### Search covers message text only
 
