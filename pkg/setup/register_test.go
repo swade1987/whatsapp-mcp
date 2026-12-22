@@ -176,6 +176,10 @@ func TestRegisterClaudeCodeKeepsStaleCommandWithPathAndMore(t *testing.T) {
 		"redacted PATH":     {"PATH=[REDACTED]"},
 		"PATH in lowercase": {"path=/invented/bin"},
 		"two PATHs":         {"PATH=/invented/bin", "PATH=/invented/other"},
+		"empty PATH":        {"PATH="},
+		"relative element":  {"PATH=/invented/bin:invented/other"},
+		"empty element":     {"PATH=/invented/bin::/invented/other"},
+		"masked PATH":       {"PATH=*****"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := registered(getOutput("user", "/old/whatsapp-mcp", serveArg, env...))
@@ -189,6 +193,32 @@ func TestRegisterClaudeCodeKeepsStaleCommandWithPathAndMore(t *testing.T) {
 			require.Equal(t, []string{getLine}, r.calls, "nothing is removed or added")
 		})
 	}
+}
+
+// TestRegisterClaudeCodeRefusesStaleCommandWithExtraArgsKeepingPath: the command setup prints for an
+// entry with more arguments keeps a PATH it could carry over, quoted for a shell.
+func TestRegisterClaudeCodeRefusesStaleCommandWithExtraArgsKeepingPath(t *testing.T) {
+	r := registered(getOutput("user", "/old/whatsapp-mcp", serveArg+" --state-dir /Users/someone/state", "PATH=/invented/my bin:/usr/bin"))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, Stdio)
+	require.Equal(t, Unchanged, got)
+	require.ErrorContains(t, err, `claude mcp add -s user whatsapp -e 'PATH=/invented/my bin:/usr/bin' -- '`+testBin+`' serve`)
+	require.Equal(t, []string{getLine}, r.calls)
+}
+
+// TestRegisterClaudeCodeKeepsCurrentCommandWithoutServeAndEnv: the entry runs this whatsapp-mcp but
+// without serve, so the message says serve is missing rather than that the path differs.
+func TestRegisterClaudeCodeKeepsCurrentCommandWithoutServeAndEnv(t *testing.T) {
+	r := registered(getOutput("user", testBin, "", "API_TOKEN=invented-1"))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, Stdio)
+	require.Equal(t, Unchanged, got)
+	require.ErrorContains(t, err, "without the argument \"serve\"")
+	require.ErrorContains(t, err, `"args"`)
+	require.NotContains(t, err.Error(), "not this whatsapp-mcp")
+	require.NotContains(t, err.Error(), "invented-1")
+	require.ErrorContains(t, err, secretSettingsURL)
+	require.Equal(t, []string{getLine}, r.calls)
 }
 
 // TestRegisterClaudeCodeStdioNeverPutsEnvOnACommandLine: whatever entry setup finds, no command it runs

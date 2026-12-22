@@ -166,18 +166,23 @@ func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, er
 			"with %q, so setup cannot tell what it runs and left it alone; remove it with `claude mcp remove whatsapp -s user` "+
 			"and run setup again", e.command, e.args, serveArg)
 	case len(e.env) > 0 && !carriesPath(e.env):
-		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q, not this whatsapp-mcp (%q), but "+
-			"setup left it alone because it also sets the environment variables %s, which may hold a secret, and adding the "+
-			"entry again would put their values on claude's command line, where other users of this Mac can see them. To update "+
-			"it yourself, copy the whatsapp entry under mcpServers in %s, change its \"command\" to %q, run "+
-			"`claude mcp remove whatsapp -s user`, then add the edited entry with `claude mcp add-json --scope user whatsapp`, "+
-			"as %s shows, and run setup again",
-			e.command, bin, strings.Join(envNames(e.env), ", "), e.config, bin, secretSettingsURL)
+		what, edit := fmt.Sprintf("runs %q, not this whatsapp-mcp (%q)", e.command, bin), fmt.Sprintf("change its \"command\" to %q", bin)
+		if e.command == bin {
+			what, edit = fmt.Sprintf("runs this whatsapp-mcp (%q) without the argument %q", bin, serveArg),
+				fmt.Sprintf("set its \"args\" to [%q]", serveArg)
+		}
+		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code %s, but setup left it alone because it "+
+			"also sets the environment variables %s, which may hold a secret, and adding the entry again would put their values "+
+			"on claude's command line, where other users of this Mac can see them. To update it yourself, copy the whatsapp entry "+
+			"under mcpServers in %s, %s, run `claude mcp remove whatsapp -s user`, then add the edited entry with "+
+			"`claude mcp add-json --scope user whatsapp`, as %s shows, and run setup again",
+			what, strings.Join(envNames(e.env), ", "), e.config, edit, secretSettingsURL)
 	case e.args != "" && e.args != serveArg:
+		path, _ := carriedPath(e.env) // any other variable was refused above
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, so setup left it alone "+
 			"rather than guess where one argument ends and the next begins. To update it, run `claude mcp remove whatsapp -s user`, "+
 			"then `%s`, and before running that, append your other arguments to it, quoting any that contain spaces: %s",
-			e.command, e.args, manualAdd(bin), strings.TrimPrefix(e.args, serveArg+" "))
+			e.command, e.args, manualAdd(bin, path), strings.TrimPrefix(e.args, serveArg+" "))
 	}
 	return Updated, nil
 }
@@ -255,16 +260,22 @@ func addArgs(bin, path string) []string {
 }
 
 // carriedPath is the value of PATH if it is the only variable in env (KEY=value entries, as `claude mcp
-// get` prints them) and get printed it in full. The configuration guide tells stdio users to set PATH,
-// and it is not a secret, so it may go on a command line. get hides some values as [REDACTED], and a
-// hidden value cannot be carried over, so ok is false for one.
+// get` prints them) and every colon-separated element of it is an absolute path. The configuration guide
+// tells stdio users to set PATH, and it is not a secret, so it may go on a command line. get hides some
+// values (as [REDACTED] in Claude Code 2.1.354), and a hidden value cannot be carried over; requiring
+// absolute paths refuses any masked form, however it is spelled.
 func carriedPath(env []string) (path string, ok bool) {
 	if len(env) != 1 {
 		return "", false
 	}
 	path, ok = strings.CutPrefix(env[0], "PATH=")
-	if !ok || path == "" || strings.Contains(path, "[REDACTED]") {
+	if !ok {
 		return "", false
+	}
+	for _, dir := range strings.Split(path, ":") {
+		if !strings.HasPrefix(dir, "/") {
+			return "", false
+		}
 	}
 	return path, true
 }
@@ -275,9 +286,14 @@ func carriesPath(env []string) bool {
 	return ok
 }
 
-// manualAdd is a shell command that adds bin in user scope, with bin single-quoted.
-func manualAdd(bin string) string {
-	return "claude mcp add -s user " + serverName + " -- " + ShellQuote(bin) + " " + serveArg
+// manualAdd is a shell command that adds bin in user scope, with PATH set to path unless it is "" (see
+// carriedPath), each argument single-quoted.
+func manualAdd(bin, path string) string {
+	cmd := "claude mcp add -s user " + serverName
+	if path != "" {
+		cmd += " -e " + ShellQuote("PATH="+path)
+	}
+	return cmd + " -- " + ShellQuote(bin) + " " + serveArg
 }
 
 // envNames is the variable names of env (KEY=value entries, as `claude mcp get` prints them), sorted.
