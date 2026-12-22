@@ -313,7 +313,7 @@ The backup copies each photo once, so a photo you deleted or moved out of the fo
 
 You can do this while the hourly job is installed. The statement changes the photos in one step, and `.timeout 30000` makes `sqlite3` wait up to 30 seconds for a run that is writing at that moment. If it still says `database is locked`, a run is busy; run the command again a minute later. A run that is already copying photos when you change them carries on, and the next run picks up the rest.
 
-Two things to know first:
+Three things to know first:
 
 - **Renamed chats.** Photos are copied into the folder for the chat's current name. A photo whose copy is in the folder of the chat's old name is copied again into the new one, so you get a second copy.
 - **A changed time zone.** File names start with the time the photo was sent in your Mac's current time zone. If you have changed time zone since a photo was copied, its new name differs from the old one, so a copy still in the folder is copied again under the new name.

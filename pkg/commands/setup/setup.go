@@ -623,7 +623,8 @@ func transcriptionStep(opts *Options, r *report) {
 
 // photosStep writes or removes pkgbackup.PhotosFile as opts asks, or says how to. The file applies to
 // every backup run, so this runs even with --skip-backup. Turning copying on also creates the photos folder,
-// because the backup never does: it skips a folder that is missing, such as one on a drive that is not connected.
+// because the backup creates it only when the folder it goes in exists, as it does not for a drive that is not
+// connected.
 func photosStep(opts *Options, r *report) {
 	path := pkgbackup.PhotosPath(opts.StateDir)
 	stored, readErr := pkgbackup.PhotosDir(opts.StateDir)
@@ -714,7 +715,7 @@ func photosUnchanged(path, stored string, readErr error, r *report) {
 	case stored != "" && photosDirMissing(stored):
 		r.linef("Backups copy photos to %s, because %s exists, but %s does not exist. "+
 			"If it is on a drive, connect the drive; otherwise run setup with --backup-photos --photos-dir %s to create it.",
-			stored, path, stored, stored)
+			stored, path, stored, pkgsetup.ShellQuote(stored))
 	case stored != "":
 		r.linef("Backups copy photos to %s, because %s exists. Run setup with --no-backup-photos to stop that.", stored, path)
 	default:

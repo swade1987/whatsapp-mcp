@@ -782,7 +782,7 @@ func TestRunTurnsBackupPhotosOnAndOff(t *testing.T) {
 	require.Contains(t, f.out.String(), "Created the photos folder "+p+".")
 	require.Contains(t, f.out.String(), "Photos are copied to "+p+" by every backup.")
 	st, err := os.Stat(p)
-	require.NoError(t, err, "setup creates the folder, because the backup never does")
+	require.NoError(t, err, "setup creates the folder, because the backup creates it only when the folder it goes in exists")
 	require.True(t, st.IsDir())
 	require.Equal(t, os.FileMode(0o700), st.Mode().Perm())
 
@@ -940,12 +940,12 @@ func TestRunRefusesADanglingSymlinkAsThePhotosFolder(t *testing.T) {
 func TestRunSaysWhenTheChosenPhotosFolderIsMissing(t *testing.T) {
 	f := newFixture(t)
 	f.opts.SkipModel, f.opts.SkipClients, f.opts.SkipBackup = true, true, true
-	dir := filepath.Join(f.env.Home, "Drive", "WhatsApp")
+	dir := filepath.Join(f.env.Home, "My Drive", "WhatsApp")
 	require.NoError(t, os.MkdirAll(f.opts.StateDir, 0o700))
 	require.NoError(t, backup.SetPhotosDir(f.opts.StateDir, dir))
 
 	require.NoError(t, f.run(), "a missing folder is not a failed step")
 	require.Contains(t, f.out.String(), dir+" does not exist")
-	require.Contains(t, f.out.String(), "--backup-photos")
+	require.Contains(t, f.out.String(), "--backup-photos --photos-dir '"+dir+"'", "the path is quoted for pasting")
 	require.NoDirExists(t, dir, "a run without either flag creates nothing")
 }
