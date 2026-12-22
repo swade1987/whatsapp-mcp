@@ -153,6 +153,44 @@ func TestRegisterClaudeCodeKeepsStaleCommandWithEnv(t *testing.T) {
 	}
 }
 
+// TestRegisterClaudeCodeReplacesStaleCommandKeepingPath: PATH, which the configuration guide tells stdio
+// users to set, is not a secret, so an entry whose only variable is PATH is updated and keeps it.
+func TestRegisterClaudeCodeReplacesStaleCommandKeepingPath(t *testing.T) {
+	r := registered(getOutput("user", "/old/whatsapp-mcp", serveArg, "PATH=/invented/bin:/usr/bin"))
+
+	got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, Stdio)
+	require.NoError(t, err)
+	require.Equal(t, Updated, got)
+	require.Equal(t, []string{
+		getLine,
+		removeLine,
+		testClaude + " mcp add -s user whatsapp -e PATH=/invented/bin:/usr/bin -- " + testBin + " serve",
+	}, r.calls)
+}
+
+// TestRegisterClaudeCodeKeepsStaleCommandWithPathAndMore: PATH alongside any other variable, or a PATH
+// whose value claude mcp get hid, is left alone like any other variable, and no value is printed.
+func TestRegisterClaudeCodeKeepsStaleCommandWithPathAndMore(t *testing.T) {
+	for name, env := range map[string][]string{
+		"PATH and another":  {"PATH=/invented/bin", "LOGLEVEL=invented-2"},
+		"redacted PATH":     {"PATH=[REDACTED]"},
+		"PATH in lowercase": {"path=/invented/bin"},
+		"two PATHs":         {"PATH=/invented/bin", "PATH=/invented/other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := registered(getOutput("user", "/old/whatsapp-mcp", serveArg, env...))
+
+			got, err := RegisterClaudeCode(r.run, foundClaude, testHome, testConfig, testBin, Stdio)
+			require.Equal(t, Unchanged, got)
+			require.ErrorContains(t, err, secretSettingsURL)
+			for _, v := range []string{"/invented/bin", "invented-2", "[REDACTED]", "/invented/other"} {
+				require.NotContains(t, err.Error(), v, "an environment value never appears in setup's output")
+			}
+			require.Equal(t, []string{getLine}, r.calls, "nothing is removed or added")
+		})
+	}
+}
+
 // TestRegisterClaudeCodeStdioNeverPutsEnvOnACommandLine: whatever entry setup finds, no command it runs
 // carries an environment variable.
 func TestRegisterClaudeCodeStdioNeverPutsEnvOnACommandLine(t *testing.T) {

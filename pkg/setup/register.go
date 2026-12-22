@@ -75,7 +75,9 @@ type Runner func(dir, name string, args ...string) (stdout, stderr []byte, err e
 //     an HTTP entry), and no environment variables: removed and added again for bin, and the outcome is
 //     Updated.
 //   - In user scope, with arguments that do not start with serve: left alone, and the error says so.
-//   - In user scope, running another binary with environment variables: left alone, because adding it
+//   - In user scope, running another binary whose only environment variable is PATH, shown in full:
+//     updated as above, keeping PATH (see carriedPath).
+//   - In user scope, running another binary with other environment variables: left alone, because adding it
 //     again would put their values on claude's command line, which other users of the Mac can see
 //     (and get prints some values as [REDACTED], so they could not be carried over anyway). The error
 //     names the variables, never their values, and points at config and the steps to update it by hand.
@@ -108,7 +110,7 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 		return Unchanged, fmt.Errorf("the claude command was not found on PATH, so Claude Code cannot be registered; "+
 			"install Claude Code first: %w", err)
 	}
-	add, addCmd := addArgs(bin), "claude mcp add"
+	add, addCmd := addArgs(bin, ""), "claude mcp add"
 	if transport == HTTP {
 		add, addCmd = addJSONArgs(bin, nil), "claude mcp add-json"
 	}
@@ -135,9 +137,10 @@ func RegisterClaudeCode(run Runner, lookPath func(string) (string, error), home,
 	if _, errOut, err := run(home, claude, "mcp", "remove", "-s", "user", serverName); err != nil {
 		return Unchanged, commandError("claude mcp remove -s user "+serverName, errOut, err)
 	}
-	args := add
-	if transport == HTTP {
-		args = addJSONArgs(bin, e.extra)
+	args := addJSONArgs(bin, e.extra)
+	if transport == Stdio {
+		path, _ := carriedPath(e.env) // claudeCodeChange has refused any other variable
+		args = addArgs(bin, path)
 	}
 	if _, errOut, err := run(home, claude, args...); err != nil {
 		return Unchanged, fmt.Errorf("the old whatsapp entry was removed from Claude Code, but adding the new one failed; "+
@@ -162,7 +165,7 @@ func claudeCodeChange(e *mcpEntry, bin string, transport Transport) (Outcome, er
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q with arguments %q, which do not start "+
 			"with %q, so setup cannot tell what it runs and left it alone; remove it with `claude mcp remove whatsapp -s user` "+
 			"and run setup again", e.command, e.args, serveArg)
-	case len(e.env) > 0:
+	case len(e.env) > 0 && !carriesPath(e.env):
 		return Unchanged, fmt.Errorf("the whatsapp server registered with Claude Code runs %q, not this whatsapp-mcp (%q), but "+
 			"setup left it alone because it also sets the environment variables %s, which may hold a secret, and adding the "+
 			"entry again would put their values on claude's command line, where other users of this Mac can see them. To update "+
@@ -240,10 +243,36 @@ func addJSONArgs(bin string, extra map[string]json.RawMessage) []string {
 	return []string{"mcp", "add-json", "--scope", "user", serverName, string(cfg)}
 }
 
-// addArgs is the argument list for `claude mcp add` registering bin. It takes no environment variables,
-// because their values would be on claude's command line, which other users of the Mac can see.
-func addArgs(bin string) []string {
-	return []string{"mcp", "add", "-s", "user", serverName, "--", bin, serveArg}
+// addArgs is the argument list for `claude mcp add` registering bin, with PATH set to path unless it is
+// "". It takes no other environment variable, because its value would be on claude's command line,
+// which other users of the Mac can see; PATH is not a secret (see carriedPath).
+func addArgs(bin, path string) []string {
+	args := []string{"mcp", "add", "-s", "user", serverName}
+	if path != "" {
+		args = append(args, "-e", "PATH="+path)
+	}
+	return append(args, "--", bin, serveArg)
+}
+
+// carriedPath is the value of PATH if it is the only variable in env (KEY=value entries, as `claude mcp
+// get` prints them) and get printed it in full. The configuration guide tells stdio users to set PATH,
+// and it is not a secret, so it may go on a command line. get hides some values as [REDACTED], and a
+// hidden value cannot be carried over, so ok is false for one.
+func carriedPath(env []string) (path string, ok bool) {
+	if len(env) != 1 {
+		return "", false
+	}
+	path, ok = strings.CutPrefix(env[0], "PATH=")
+	if !ok || path == "" || strings.Contains(path, "[REDACTED]") {
+		return "", false
+	}
+	return path, true
+}
+
+// carriesPath reports whether carriedPath can carry env over.
+func carriesPath(env []string) bool {
+	_, ok := carriedPath(env)
+	return ok
 }
 
 // manualAdd is a shell command that adds bin in user scope, with bin single-quoted.

@@ -239,7 +239,7 @@ Setup says one of:
 - `Claude Code: failed: the whatsapp server registered with Claude Code gets its token from "<old path>", not from this whatsapp-mcp ("<path>"), but setup left it alone because it also sets <settings>, which may hold a secret, ...`
 - With `--stdio`: `Claude Code: failed: the whatsapp server registered with Claude Code runs "<old path>", not this whatsapp-mcp ("<path>"), but setup left it alone because it also sets the environment variables <names>, which may hold a secret, ...`
 
-**What it means:** whatsapp-mcp moved, so Claude Code's entry runs the old path, and the entry has settings setup does not write: `headers` or `env`, for example, or with `--stdio` any environment variable, such as a `PATH` you set as in [Setting PATH and other environment variables](configuration.md#setting-path-and-other-environment-variables). Setup would have to pass them to `claude` on its command line to keep them, and other users of the Mac can see a command line while it runs, so it changed nothing. Setup names the settings but never prints their values. (`claude mcp get` also hides some values, showing `[REDACTED]`, so setup could not copy those anyway.)
+**What it means:** whatsapp-mcp moved, so Claude Code's entry runs the old path, and the entry has settings setup does not write: `headers` or `env`, for example, or with `--stdio` any environment variable. The one exception is an entry whose only variable is `PATH`, set as in [Setting PATH and other environment variables](configuration.md#setting-path-and-other-environment-variables): `PATH` is not a secret, so setup updates that entry and keeps it. Setup would have to pass them to `claude` on its command line to keep them, and other users of the Mac can see a command line while it runs, so it changed nothing. Setup names the settings but never prints their values. (`claude mcp get` also hides some values, showing `[REDACTED]`, so setup could not copy those anyway.)
 
 **Fix:** update the entry yourself.
 
@@ -255,7 +255,7 @@ Setup says one of:
    )"
    ```
 
-   With `--stdio`, the copy looks like `{"type": "stdio", "command": "/opt/homebrew/bin/whatsapp-mcp", "args": ["serve"], "env": {"PATH": "/opt/homebrew/bin:/usr/bin:/bin"}}`.
+   With `--stdio`, the copy looks like `{"type": "stdio", "command": "/opt/homebrew/bin/whatsapp-mcp", "args": ["serve"], "env": {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "MY_SETTING": "your value"}}`.
 
    Your settings are on `claude`'s command line while this runs, as with any `claude mcp add` command.
 4. Run `whatsapp-mcp setup` again (with `--stdio` if you use it). It reports `Claude Code: unchanged`. Start a new Claude Code session.
