@@ -540,10 +540,13 @@ func countOf(xs []string, x string) int {
 	return n
 }
 
-// repoRoot walks up from this package to the directory holding go.mod.
+// repoRoot walks up from this package to the directory holding go.mod. Symlinks are resolved,
+// because `go list` reports resolved directories and goList compares them with this one.
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	dir, err := os.Getwd()
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir, err := filepath.EvalSymlinks(wd)
 	require.NoError(t, err)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
