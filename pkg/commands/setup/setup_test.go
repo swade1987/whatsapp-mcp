@@ -109,6 +109,9 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Launchctl: func(args ...string) error {
 			f.launchd = append(f.launchd, args)
+			if args[0] == "print" {
+				return errors.New("could not find service") // bootout unloads the job at once
+			}
 			return nil
 		},
 		ModelURL: "https://example.invalid/model.bin",

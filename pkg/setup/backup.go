@@ -17,6 +17,13 @@ import (
 // bootstrapRetryDelay is how long to wait before retrying a failed launchctl bootstrap.
 var bootstrapRetryDelay = time.Second
 
+// unloadPolls and unloadPollDelay bound how long load waits for launchd to finish unloading a job:
+// about 30 seconds. launchd kills a job that does not stop about 5 seconds after bootout, so running
+// out means something else is wrong, and bootstrap's own error is then the one worth reporting.
+const unloadPolls = 300
+
+var unloadPollDelay = 100 * time.Millisecond
+
 // BackupAgentLabel is the launchd label of the hourly backup job.
 const BackupAgentLabel = "com.swade1987.whatsapp-mcp.backup"
 
@@ -52,10 +59,11 @@ func (a *agent) target() string { return guiDomain() + "/" + a.label }
 //
 // The job definition is rendered from launchd.BackupPlist, checked to be well-formed XML and written
 // to ~/Library/LaunchAgents (a symlink there is refused, not replaced). The job is then reloaded with
-// `launchctl bootout`, whose failure only means it was not loaded, and `launchctl bootstrap`, which is
-// retried once. If loading still fails after this call copied the launcher, the launcher and job file
-// are removed again, so the next run copies it afresh and still reports installed. If the launcher
-// was already there, both are kept and the error says how to load the job.
+// `launchctl bootout`, whose failure only means it was not loaded, and, once launchd has finished
+// unloading it, `launchctl bootstrap`, which is retried once. If loading still fails after this call
+// copied the launcher, the launcher and job file are removed again, so the next run copies it afresh
+// and still reports installed. If the launcher was already there, both are kept and the error says how
+// to load the job.
 func InstallBackupAgent(
 	stateDir, launcherSrc, home string, launchctl func(args ...string) error,
 ) (launcher string, installed bool, err error) {
@@ -114,10 +122,11 @@ func (a *agent) install(
 	return path, installed, nil
 }
 
-// load reloads the job at plistPath, whose service target is target, retrying bootstrap once after
-// bootstrapRetryDelay.
+// load reloads the job at plistPath, whose service target is target, waiting for any earlier copy to
+// be unloaded first and retrying bootstrap once after bootstrapRetryDelay.
 func load(launchctl func(args ...string) error, target, plistPath string) error {
 	_ = launchctl("bootout", target) // fails when the job is not loaded, which is fine
+	waitUntilUnloaded(launchctl, target)
 	err := launchctl("bootstrap", guiDomain(), plistPath)
 	if err != nil {
 		time.Sleep(bootstrapRetryDelay)
@@ -127,6 +136,20 @@ func load(launchctl func(args ...string) error, target, plistPath string) error 
 		return fmt.Errorf("launchctl bootstrap %s failed twice: %w", plistPath, err)
 	}
 	return nil
+}
+
+// waitUntilUnloaded returns once launchd no longer knows the job at target, or after unloadPolls checks.
+// bootout returns while a running job is still stopping, and a bootstrap before the job has gone fails
+// with "Bootstrap failed: 5: Input/output error". `launchctl print` succeeds until then. Polling it is
+// used instead of `launchctl bootout --wait`, which launchctl warns may block indefinitely and which
+// has not been confirmed to exist on macOS 13, the oldest version supported.
+func waitUntilUnloaded(launchctl func(args ...string) error, target string) {
+	for range unloadPolls {
+		if launchctl("print", target) != nil {
+			return
+		}
+		time.Sleep(unloadPollDelay)
+	}
 }
 
 // guiDomain is the launchd domain of the current user's login session.

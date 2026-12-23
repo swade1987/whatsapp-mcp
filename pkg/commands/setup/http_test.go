@@ -245,12 +245,13 @@ func TestRunHTTPKickstartFailureStillListsGrants(t *testing.T) {
 	f := newFixture(t)
 	f.opts.SkipModel, f.opts.SkipBackup = true, true
 	f.opts.Clients = []string{Cursor}
+	launchctl := f.env.Launchctl
 	f.env.Launchctl = func(args ...string) error {
-		f.launchd = append(f.launchd, args)
+		err := launchctl(args...)
 		if args[0] == kickstart {
 			return errors.New("launchctl kickstart: Operation not permitted")
 		}
-		return nil
+		return err
 	}
 
 	require.ErrorContains(t, f.run(), "1 step failed")
@@ -270,11 +271,12 @@ func TestRunHTTPKeptLauncherKickstartFailure(t *testing.T) {
 	f.opts.SkipModel, f.opts.SkipBackup = true, true
 	f.opts.Clients = []string{Cursor}
 	require.NoError(t, f.run())
+	launchctl := f.env.Launchctl
 	f.env.Launchctl = func(args ...string) error {
 		if args[0] == kickstart {
 			return errors.New("launchctl kickstart: Operation not permitted")
 		}
-		return nil
+		return launchctl(args...)
 	}
 
 	require.ErrorContains(t, f.run(), "1 step failed")

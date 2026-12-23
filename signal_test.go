@@ -80,14 +80,15 @@ func start(t *testing.T, cmd *exec.Cmd) <-chan struct{} {
 
 // A second Ctrl-C during `claude mcp add-json` must not stop setup until the add has finished, or the
 // user's Claude Code entry is lost: it was removed a moment before. Setup registers clients only once
-// it has installed the server job, so the binary is built with launchctl replaced by a stub that only
-// logs its arguments, and a stand-in launcher beside it: the real launchctl is never run.
+// it has installed the server job, so the binary is built with launchctl replaced by a stub that logs
+// its arguments and reports no job as loaded, and a stand-in launcher beside it: the real launchctl is
+// never run.
 func TestSetupFinishesTheCommandOnASecondInterrupt(t *testing.T) {
 	stubDir := t.TempDir()
 	launchctl := filepath.Join(stubDir, "launchctl")
 	launchctlLog := filepath.Join(t.TempDir(), "launchctl.log")
 	//nolint:gosec // the stub must be executable
-	require.NoError(t, os.WriteFile(launchctl, []byte("#!/bin/sh\necho \"$*\" >> '"+launchctlLog+"'\n"), 0o700))
+	require.NoError(t, os.WriteFile(launchctl, []byte("#!/bin/sh\necho \"$*\" >> '"+launchctlLog+"'\n[ \"$1\" != print ]\n"), 0o700))
 	// -trimpath keeps the -ldflags out of the binary's build info, where the stub's path would appear
 	// even if -X matched no variable. Without it the check below could not fail.
 	bin := buildBinary(t, "-trimpath", "-ldflags=-X github.com/swade1987/whatsapp-mcp/pkg/commands/setup.launchctlPath="+launchctl)
