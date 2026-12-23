@@ -46,7 +46,7 @@ For the backup, setup does three things (`pkg/setup/backup.go`):
 
 1. Copies the launcher, `whatsapp-mcp-backup`, into the state directory, but only if nothing is there yet. It takes the launcher that came with your install: the one beside `whatsapp-mcp`, which is where `make install` puts it, or else one in `../libexec` relative to the file that `whatsapp-mcp` is a link to. An existing launcher is kept, because its Full Disk Access grant belongs to that exact file, and setup says so.
 2. Writes the job's plist to `~/Library/LaunchAgents/` and checks that it is well-formed XML.
-3. Loads the job with `launchctl`, unloading any earlier copy first.
+3. Loads the job with `launchctl`, unloading any earlier copy first. If that copy is still running, setup waits for it to stop, usually a few seconds and at most about 30, before loading the new one.
 
 From a clone of this repository, `make backup-agent` runs `make install` and then `whatsapp-mcp setup --skip-model --skip-clients`.
 

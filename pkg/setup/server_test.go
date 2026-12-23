@@ -58,7 +58,8 @@ func TestInstallServerAgentRestartsRunningJob(t *testing.T) {
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	require.Equal(t, [][]string{
 		{bootout, domain + "/" + serverLabel},
-		{"bootstrap", domain, serverPlistPath(f)},
+		{printJob, domain + "/" + serverLabel},
+		{bootstrap, domain, serverPlistPath(f)},
 		{"kickstart", "-k", domain + "/" + serverLabel},
 	}, f.calls)
 }
@@ -81,7 +82,7 @@ func TestInstallServerAgentRetriesBootstrapOnce(t *testing.T) {
 
 	_, _, err := installServer(f)
 	require.NoError(t, err)
-	require.Len(t, f.calls, 4, "bootout, bootstrap twice, kickstart")
+	require.Len(t, f.calls, 5, "bootout, print, bootstrap twice, kickstart")
 }
 
 func TestInstallServerAgentRemovesNewLauncherWhenBootstrapFails(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 type backupFixture struct {
 	home, state, src string
 	calls            [][]string
-	errs             map[string][]error         // per launchctl subcommand, one per call; missing means success
+	errs             map[string][]error         // per launchctl subcommand, one per call; missing means success, or not loaded for print
 	wrap             func(args ...string) error // if set, install calls this instead of launchctl
 }
 
@@ -35,15 +35,24 @@ func (f *backupFixture) launchctl(args ...string) error {
 	f.calls = append(f.calls, args)
 	queue := f.errs[args[0]]
 	if len(queue) == 0 {
+		if args[0] == printJob {
+			return errNotLoaded
+		}
 		return nil
 	}
 	f.errs[args[0]] = queue[1:]
 	return queue[0]
 }
 
-const bootout = "bootout"
+const (
+	bootout   = "bootout"
+	bootstrap = "bootstrap"
+	printJob  = "print" // the launchctl subcommand that reports whether a job is loaded
+)
 
-func init() { bootstrapRetryDelay = 0 }
+var errNotLoaded = errors.New("could not find service")
+
+func init() { bootstrapRetryDelay, unloadPollDelay = 0, 0 }
 
 func (f *backupFixture) install() (launcher string, installed bool, err error) {
 	if f.wrap != nil {
@@ -191,9 +200,58 @@ func TestInstallBackupAgentReloads(t *testing.T) {
 	require.NoError(t, err)
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	require.Equal(t, [][]string{
-		{"bootout", domain + "/com.swade1987.whatsapp-mcp.backup"},
-		{"bootstrap", domain, f.plistPath()},
+		{bootout, domain + "/com.swade1987.whatsapp-mcp.backup"},
+		{printJob, domain + "/com.swade1987.whatsapp-mcp.backup"},
+		{bootstrap, domain, f.plistPath()},
 	}, f.calls)
+}
+
+// TestInstallBackupAgentWaitsForOldJobToStop fakes what launchd does with a running job: bootout
+// returns at once, print keeps finding the job until it has stopped, and bootstrap fails until then.
+func TestInstallBackupAgentWaitsForOldJobToStop(t *testing.T) {
+	f := newBackupFixture(t)
+	stopping := 5 // how many more times print finds the job
+	bootstraps := 0
+	f.wrap = func(args ...string) error {
+		switch args[0] {
+		case printJob:
+			if stopping == 0 {
+				return errNotLoaded
+			}
+			stopping--
+		case bootstrap:
+			bootstraps++
+			if stopping > 0 {
+				return errors.New("Bootstrap failed: 5: Input/output error")
+			}
+		}
+		return nil
+	}
+
+	_, installed, err := f.install()
+	require.NoError(t, err)
+	require.True(t, installed)
+	require.Zero(t, stopping)
+	require.Equal(t, 1, bootstraps, "bootstrap runs only once the old job has gone")
+}
+
+// A job launchd never lets go of must not hang setup.
+func TestInstallBackupAgentStopsWaitingForStuckJob(t *testing.T) {
+	f := newBackupFixture(t)
+	prints := 0
+	f.wrap = func(args ...string) error {
+		switch args[0] {
+		case printJob:
+			prints++
+		case bootstrap:
+			return errors.New("Bootstrap failed: 5: Input/output error")
+		}
+		return nil
+	}
+
+	_, _, err := f.install()
+	require.ErrorContains(t, err, "Input/output error")
+	require.Equal(t, unloadPolls, prints)
 }
 
 func TestInstallBackupAgentRetriesBootstrapOnce(t *testing.T) {
@@ -203,8 +261,8 @@ func TestInstallBackupAgentRetriesBootstrapOnce(t *testing.T) {
 	_, installed, err := f.install()
 	require.NoError(t, err)
 	require.True(t, installed)
-	require.Len(t, f.calls, 3, "bootout, a failed bootstrap, then a successful retry")
-	require.Equal(t, "bootstrap", f.calls[2][0])
+	require.Len(t, f.calls, 4, "bootout, print, a failed bootstrap, then a successful retry")
+	require.Equal(t, "bootstrap", f.calls[3][0])
 }
 
 // TestInstallBackupAgentKeepsAccessSignalAfterFailedBootstrap runs setup twice: the first run copies
