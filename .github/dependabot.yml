@@ -39,3 +39,17 @@ updates:
       python-tools:
         patterns:
           - "*"
+  # The hooks in .pre-commit-config.yaml. Dependabot moves the version comment along with the
+  # pinned SHA only when the comment is just the version, as in "# v6.0.0".
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"
+    groups:
+      pre-commit-hooks:
+        patterns:
+          - "*"

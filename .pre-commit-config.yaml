@@ -4,13 +4,13 @@ default_install_hook_types:
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: cef0300fd0fc4d2a87a85fa2093c6b283ea36f4b # SHA for v5.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
     hooks:
       - id: check-merge-conflict
       - id: end-of-file-fixer
       - id: trailing-whitespace
   - repo: https://github.com/dnephin/pre-commit-golang.git
-    rev: fb24a639f7c938759fe56eeebbb7713b69d60494 # SHA for v0.5.1
+    rev: fb24a639f7c938759fe56eeebbb7713b69d60494 # v0.5.1
     hooks:
       - id: go-fmt
       - id: go-imports
@@ -21,7 +21,7 @@ repos:
         require_serial: true
       - id: golangci-lint
   - repo: https://github.com/compilerla/conventional-pre-commit
-    rev: 5f9c312d9978fbcee1da97154ba385834eeda799 # SHA for v4.0.0
+    rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8 # v4.5.0
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
