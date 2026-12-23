@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/swade1987/whatsapp-mcp/compare/v1.2.1...v1.2.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **setup:** wait for a running launchd job to stop before reloading it ([#173](https://github.com/swade1987/whatsapp-mcp/issues/173)) ([9e289e1](https://github.com/swade1987/whatsapp-mcp/commit/9e289e1734da1243e4e8960faca6ab12fd61804e))
+
 ## [1.2.1](https://github.com/swade1987/whatsapp-mcp/compare/v1.2.0...v1.2.1) (2026-12-22)
 
 
