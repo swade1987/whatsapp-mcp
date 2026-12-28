@@ -20,6 +20,8 @@ Before you open a pull request
 
 - Start from an issue, as CONTRIBUTING.md asks. If you work for a maintainer, put the issue in the open milestone for the next release.
 - Run `go test ./...`, `go vet ./...` and `golangci-lint run ./...`. The pre-commit hooks run most of these; see CONTRIBUTING.md for setting them up.
+- If you are Claude Code, run the `verify` skill (`.claude/skills/verify`) on any change to code: it runs the real server on invented chats. Never verify by drafting into the real WhatsApp app.
+- If you are Claude Code and the diff touches code, run `/code-review medium` on the finished diff before you open the pull request (or before you ask for a merge, if it is already open). Fix each finding, or say in the pull request why it is not a problem. Always name the level: without one the command uses whichever was typed last. `medium` is the default here because it also checks the diff against this file and costs less than the levels above it; use a higher one only when a person asks. Skip it when the diff is only documentation, or only a dependency bump. If fixing the findings changed how the code works, run it once more.
 - Commit with `git commit -s`. The sign-off certifies the Developer Certificate of Origin, which only the human you are working for can do, so it must carry their name from their git config, never an agent's.
 - Use a Conventional Commit for every commit and for the pull request title. The type decides the release: `fix` makes a patch release, `feat` a minor one. Choose by what a user sees, not by how much code changed: making the code do what the documentation already promised is a `fix`.
 - Rebase onto `main` and push with `--force-with-lease`; do not merge `main` into your branch. Pull requests are squash-merged.
